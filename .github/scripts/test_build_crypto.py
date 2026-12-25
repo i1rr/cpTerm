@@ -13,6 +13,13 @@ import build_crypto
 
 
 class NativeBuildTests(unittest.TestCase):
+    def test_cargo_passthrough(self):
+        for command in [["fmt", "--all", "--", "--check"],
+                        ["clippy", "--locked", "--all-targets", "--all-features", "--", "-D", "warnings"]]:
+            args = build_crypto.parse_arguments(["--github-env", "--cargo", *command])
+            self.assertTrue(args.github_env)
+            self.assertEqual(args.cargo, command)
+
     def setUp(self):
         self.storage = tempfile.TemporaryDirectory()
         self.addCleanup(self.storage.cleanup)

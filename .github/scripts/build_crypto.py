@@ -8,6 +8,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -69,13 +70,22 @@ def build(prefix, cmake):
     print(f"Built unmodified LibreSSL {spec['version']} from verified upstream archive")
 
 
-def main():
+def parse_arguments(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prefix", type=Path, default=ROOT / "target/native/crypto")
     parser.add_argument("--cmake", default="cmake")
     parser.add_argument("--github-env", action="store_true")
-    parser.add_argument("--cargo", nargs=argparse.REMAINDER)
-    args = parser.parse_args()
+    parser.add_argument("--cargo", help="Forward all following arguments to cargo, including --")
+    boundary = argv.index("--cargo") if "--cargo" in argv else len(argv)
+    args = parser.parse_args(argv[:boundary])
+    args.cargo = argv[boundary + 1:]
+    if boundary < len(argv) and not args.cargo:
+        parser.error("--cargo needs a command")
+    return args
+
+
+def main():
+    args = parse_arguments(sys.argv[1:])
     sources = json.loads((ROOT / ".github/scripts/native_sources.json").read_text(encoding="utf-8"))
     version = next(source["version"] for source in sources if source["name"] == "LibreSSL")
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
