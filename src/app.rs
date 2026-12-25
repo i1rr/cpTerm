@@ -59,6 +59,7 @@ pub struct App {
     action_rx: mpsc::UnboundedReceiver<Action>,
     task_tx: mpsc::Sender<Action>,
     task_rx: mpsc::Receiver<Action>,
+    coalesce_progress: bool,
     notices: std::collections::VecDeque<Dialog>,
     file_operations: BTreeMap<u64, FileProgress>,
     /// Host currently being connected to (shown in status bar while async SSH connects).
@@ -107,6 +108,7 @@ impl App {
             action_rx,
             task_tx,
             task_rx,
+            coalesce_progress: true,
             notices: Default::default(),
             file_operations: BTreeMap::new(),
             connection: None,
@@ -230,6 +232,8 @@ mod tests {
             action_rx,
             task_tx,
             task_rx,
+            // Raw stream assertions below cover individual worker messages.
+            coalesce_progress: false,
             notices: Default::default(),
             file_operations: BTreeMap::new(),
             connection: None,

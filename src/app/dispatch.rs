@@ -26,6 +26,19 @@ impl App {
     fn route(&mut self, action: Action) {
         // Task stream actions are processed regardless of any modal state so that
         // background output keeps flowing while theme editor or dialogs are open.
+        if let Action::ProgressReady(id, slot) = action {
+            let update = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let (Some(value), Some(op)) = (update, self.file_operations.get_mut(&id)) {
+                if let Some((done, total)) = value.counts {
+                    op.done = done;
+                    op.total = total;
+                }
+                if let Some(bytes) = value.bytes {
+                    op.current = bytes;
+                }
+            }
+            return;
+        }
         if let Action::TaskLine(line) = action {
             if let Some(ref mut task) = self.task {
                 task.push_line(line);

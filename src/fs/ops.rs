@@ -20,6 +20,7 @@ pub(crate) use move_cleanup::MoveConflicts;
 pub struct OperationEvents {
     pub(crate) id: u64,
     tx: mpsc::UnboundedSender<Action>,
+    latest: Option<crate::action::ProgressSlot>,
 }
 
 impl From<mpsc::UnboundedSender<Action>> for OperationEvents {
@@ -28,14 +29,38 @@ impl From<mpsc::UnboundedSender<Action>> for OperationEvents {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
+            latest: None,
             tx,
         }
     }
 }
 
 impl OperationEvents {
+    pub(crate) fn coalesced(mut self) -> Self {
+        self.latest = Some(Default::default());
+        self
+    }
+
+    fn update(&self, action: Action) {
+        let Some(slot) = &self.latest else {
+            let _ = self.tx.send(action);
+            return;
+        };
+        let mut pending = slot.lock().unwrap_or_else(|e| e.into_inner());
+        let wake = pending.is_none();
+        let value = pending.get_or_insert_with(Default::default);
+        match action {
+            Action::OperationProgress { done, total, .. } => value.counts = Some((done, total)),
+            Action::CopyFileProgress { current, .. } => value.bytes = Some(current),
+            _ => unreachable!(),
+        }
+        if wake {
+            let _ = self.tx.send(Action::ProgressReady(self.id, slot.clone()));
+        }
+    }
+
     fn progress(&self, done: u64, total: u64) {
-        let _ = self.tx.send(Action::OperationProgress {
+        self.update(Action::OperationProgress {
             id: self.id,
             done,
             total,
@@ -472,6 +497,25 @@ impl CopyWalker<'_> {
 
 #[cfg(test)]
 mod copy_race_tests {
+    #[test]
+    fn slow_ui_keeps_one_progress_wakeup_and_reliable_completion() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let events = super::OperationEvents::from(tx).coalesced();
+        for n in 1..=10000 {
+            events.progress(n, 10000);
+        }
+        events.complete("done".into());
+        assert_eq!(rx.len(), 2);
+        let crate::action::Action::ProgressReady(id, slot) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            slot.lock().unwrap().take().unwrap().counts,
+            Some((10000, 10000))
+        );
+        assert!(matches!(rx.try_recv(),Ok(crate::action::Action::OperationComplete(i,_)) if i==id));
+    }
+
     use super::*;
 
     fn directory_link(target: &Path, link: &Path) {

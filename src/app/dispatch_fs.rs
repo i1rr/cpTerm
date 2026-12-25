@@ -14,6 +14,11 @@ impl App {
         new_files: Vec<PathBuf>,
     ) -> ops::OperationEvents {
         let events = ops::OperationEvents::from(self.action_tx.clone());
+        let events = if self.coalesce_progress {
+            events.coalesced()
+        } else {
+            events
+        };
         self.file_operations.insert(
             events.id,
             super::FileProgress {

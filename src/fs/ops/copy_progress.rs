@@ -18,7 +18,7 @@ struct Reporter<'a> {
 impl Reporter<'_> {
     fn send(&self) {
         if let Some(events) = self.events {
-            let _ = events.tx.send(Action::CopyFileProgress {
+            events.update(Action::CopyFileProgress {
                 id: events.id,
                 current: Some(self.bytes.clone()),
             });
@@ -65,7 +65,7 @@ pub(super) fn copy(
     reporter.send();
     transfer(input, output, &mut reporter)?;
     if let Some(events) = events {
-        let _ = events.tx.send(Action::CopyFileProgress {
+        events.update(Action::CopyFileProgress {
             id: events.id,
             current: None,
         });

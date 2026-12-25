@@ -10,6 +10,14 @@ pub struct CopyBytes {
     pub total: u64,
 }
 
+#[derive(Debug, Default)]
+pub struct ProgressUpdate {
+    pub counts: Option<(u64, u64)>,
+    pub bytes: Option<Option<CopyBytes>>,
+}
+
+pub type ProgressSlot = Arc<std::sync::Mutex<Option<ProgressUpdate>>>;
+
 /// All application actions (messages).
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
@@ -80,6 +88,7 @@ pub enum Action {
     FilterConfirm,
     FilterCancel,
     // Async feedback
+    ProgressReady(u64, ProgressSlot),
     OperationProgress {
         id: u64,
         done: u64,
