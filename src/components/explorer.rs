@@ -75,7 +75,7 @@ impl Explorer {
     pub(crate) fn navigate(&mut self, dir: PathBuf) {
         let Some((side, pool)) = self.loader.clone() else {
             if let Ok(list) = scan_directory(&dir) {
-                self.apply_listing(dir, list.entries);
+                self.apply_listing(list.dir, list.entries);
             }
             return;
         };
@@ -112,7 +112,7 @@ impl Explorer {
         self.loading = None;
         match result {
             Ok(list) => {
-                self.apply_listing(dir, list.entries);
+                self.apply_listing(list.dir, list.entries);
                 (list.skipped > 0).then(|| {
                     format!(
                         "{} unreadable entries skipped in {}",
@@ -439,6 +439,29 @@ impl Explorer {
 mod scan_tests {
     use super::*;
     #[tokio::test]
+    async fn async_parent_navigation_uses_resolved_child_paths() {
+        let root = tempfile::tempdir().unwrap();
+        let child = root.path().join("child");
+        std::fs::create_dir(&child).unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut e = Explorer::new(child.clone());
+        e.loader = Some((PaneSide::Left, Scans::new(tx)));
+        e.navigate(child.join(".."));
+        let Action::LocalListing {
+            id, dir, result, ..
+        } = rx.recv().await.unwrap()
+        else {
+            panic!()
+        };
+        e.receive(id, dir, result);
+        assert_eq!(
+            e.current_dir,
+            crate::util::clean_canonicalize(root.path()).unwrap()
+        );
+        assert_eq!(e.entries[0].path, e.current_dir.join("child"));
+    }
+
+    #[tokio::test]
     async fn stale_and_failed_loads_leave_the_last_listing_intact() {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("keep"), b"x").unwrap();
@@ -455,6 +478,7 @@ mod scan_tests {
                 first,
                 missing.clone(),
                 Ok(Listing {
+                    dir: root.path().into(),
                     entries: vec![],
                     skipped: 0
                 })

@@ -413,7 +413,7 @@ dependencies = [
 
 [[package]]
 name = "cpt"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "base64",
  "cap-fs-ext",

@@ -47,6 +47,7 @@ impl FileEntry {
 
 #[derive(Debug, Clone)]
 pub struct Listing {
+    pub dir: PathBuf,
     pub entries: Vec<FileEntry>,
     pub skipped: usize,
 }
@@ -58,6 +59,18 @@ pub fn read_directory(dir: &Path) -> Vec<FileEntry> {
 }
 
 pub(crate) fn scan_directory(dir: &Path) -> std::io::Result<Listing> {
+    // Resolve parent components in the worker. A literal ".." would otherwise
+    // become part of the next Backspace target and of every child path.
+    let dir = if dir.components().any(|c| {
+        matches!(
+            c,
+            std::path::Component::ParentDir | std::path::Component::CurDir
+        )
+    }) {
+        crate::util::clean_canonicalize(dir)?
+    } else {
+        dir.to_owned()
+    };
     let mut entries = Vec::new();
     let mut skipped = 0;
     for item in dir.read_dir()? {
@@ -71,7 +84,11 @@ pub(crate) fn scan_directory(dir: &Path) -> std::io::Result<Listing> {
         }
     }
     sort_entries(&mut entries, SortColumn::Name, true);
-    Ok(Listing { entries, skipped })
+    Ok(Listing {
+        dir,
+        entries,
+        skipped,
+    })
 }
 
 pub fn sort_entries(entries: &mut [FileEntry], column: SortColumn, ascending: bool) {
