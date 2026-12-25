@@ -75,6 +75,10 @@ Only after those pass does CI build and smoke-test all four release binaries.
 It uploads every archive and checksums to a draft, then publishes the complete
 release with generated notes. Pull requests and scheduled audits never publish.
 
+Each push runs its checks independently. Release uploads are queued so concurrent
+builds cannot overwrite one another. A late build of an older version keeps the
+newer stable release as the default download.
+
 The first passing push for a new `Cargo.toml` version publishes `v<version>`
 as the latest stable release. Further pushes with that version publish uniquely
 tagged `v<version>-dev.<run-id>` previews without changing the stable download.

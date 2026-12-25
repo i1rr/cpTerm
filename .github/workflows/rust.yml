@@ -16,8 +16,8 @@ env:
   RUSTFLAGS: "-D warnings"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # Let publishing finish; pull requests can still supersede their earlier runs.
+  # Check every push independently. Keep cancellation scoped to a pull request.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -121,6 +121,9 @@ jobs:
 
   release:
     needs: build
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}
+      queue: max
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 10

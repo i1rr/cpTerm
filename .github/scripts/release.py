@@ -88,6 +88,18 @@ def choose_release(stable_tag, sha, run_id):
     return tag, True, release_info(tag)
 
 
+def newer_than_latest(tag):
+    # Concurrent builds can finish out of order. Publication is serialized.
+    latest = github_info("releases/latest")
+    if latest is None:
+        return True
+    def parts(value):
+        if not re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+", value):
+            raise ValueError(f"Unexpected stable release tag {value!r}")
+        return tuple(map(int, value[1:].split(".")))
+    return parts(tag) > parts(latest["tag_name"])
+
+
 def publish():
     sha = os.environ["GITHUB_SHA"]
     tag, preview, existing = choose_release(f"v{version()}", sha, os.environ["GITHUB_RUN_ID"])
@@ -107,6 +119,7 @@ def publish():
     ), encoding="utf-8")
     assets.append(checksums)
 
+    promote = not preview and newer_than_latest(tag)
     if existing is None:
         ref = github_info(f"git/ref/tags/{tag}")
         if ref is not None and (ref["object"]["type"] != "commit" or ref["object"]["sha"] != sha):
@@ -119,7 +132,7 @@ def publish():
     # A failed upload leaves a recoverable draft. Published assets are never replaced.
     subprocess.run(["gh", "release", "upload", tag, *map(str, assets), "--clobber"], check=True)
     subprocess.run(["gh", "release", "edit", tag, "--draft=false",
-                    f"--latest={'false' if preview else 'true'}"], check=True)
+                    f"--latest={'true' if promote else 'false'}"], check=True)
 
 
 if __name__ == "__main__":

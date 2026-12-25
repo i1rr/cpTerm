@@ -105,6 +105,17 @@ class ReleaseTests(unittest.TestCase):
             digest, name = line.split("  ")
             self.assertEqual(digest, hashlib.sha256(Path("dist", name).read_bytes()).hexdigest())
 
+    def test_stable_builds_finishing_out_of_order_keep_newest_latest(self):
+        self.archives()
+        with patch.object(release, "github_info", side_effect=[
+            None, {"tag_name": "v1.2.10"}, None
+        ]), patch.object(release.subprocess, "run") as run:
+            release.publish()
+        self.assertIn("--latest=false", run.call_args_list[-1].args[0])
+        self.assertNotIn("--prerelease", run.call_args_list[0].args[0])
+        with patch.object(release, "github_info", return_value={"tag_name": "v1.2.9"}):
+            self.assertTrue(release.newer_than_latest("v1.2.10"))
+
     def test_preview_does_not_replace_latest_stable(self):
         self.archives()
         with patch.object(release, "release_info", side_effect=[self.info(sha="b" * 40), None]), \
@@ -116,7 +127,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_draft_retry_resumes_upload(self):
         self.archives()
-        with patch.object(release, "release_info", return_value=self.info(draft=True)), \
+        with patch.object(release, "github_info", return_value=None), patch.object(release, "release_info", return_value=self.info(draft=True)), \
                 patch.object(release.subprocess, "run") as run:
             release.publish()
         self.assertEqual([call.args[0][2] for call in run.call_args_list], ["upload", "edit"])
@@ -140,7 +151,7 @@ class ReleaseTests(unittest.TestCase):
     def test_existing_tag_cannot_be_repointed(self):
         self.archives()
         with patch.object(release, "github_info", side_effect=[
-            None, {"object": {"type": "commit", "sha": "b" * 40}}
+            None, None, {"object": {"type": "commit", "sha": "b" * 40}}
         ]), patch.object(release.subprocess, "run") as run:
             with self.assertRaisesRegex(ValueError, "existing tag"):
                 release.publish()
