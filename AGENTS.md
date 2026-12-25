@@ -73,6 +73,7 @@ cargo fmt --all -- --check
 cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo test --locked
 python3 .github/scripts/audit_lock.py
+python3 .github/scripts/audit_registry.py
 ```
 
 The audit uses Python 3.11+ and sends public crate names and versions to OSV.
