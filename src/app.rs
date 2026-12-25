@@ -53,6 +53,7 @@ pub struct App {
     pub theme_editor: Option<ThemeEditor>,
     pub bookmark_panel: Option<BookmarkPanel>,
     pub drives_panel: Option<DrivesPanel>,
+    inspection: Option<(u64, tokio::task::AbortHandle)>,
     pub bookmarks: BookmarkList,
     pub task: Option<TaskState>,
     action_tx: mpsc::UnboundedSender<Action>,
@@ -109,6 +110,7 @@ impl App {
             theme_editor: None,
             bookmark_panel: None,
             drives_panel: None,
+            inspection: None,
             bookmarks,
             task: None,
             action_tx,
@@ -233,6 +235,7 @@ mod tests {
             theme_editor: None,
             bookmark_panel: None,
             drives_panel: None,
+            inspection: None,
             bookmarks: BookmarkList::default(),
             task: None,
             action_tx,
@@ -350,6 +353,17 @@ mod tests {
         assert!(app.connecting_to.is_none());
         assert!(app.dialog.is_some());
         assert!(app.bookmark_panel.is_some());
+    }
+
+    #[tokio::test]
+    async fn dismissed_discovery_cannot_reopen_a_panel() {
+        let mut app = make_app();
+        app.dual_pane.scans = Some(crate::fs::scan::Scans::new(app.action_tx.clone()));
+        app.inspect("Test", Vec::new, Action::DrivesReady);
+        let late = app.action_rx.recv().await.unwrap();
+        app.dispatch(Action::DismissDialog);
+        app.dispatch(late);
+        assert!(app.drives_panel.is_none() && app.dialog.is_none());
     }
 
     fn key(code: KeyCode) -> KeyEvent {

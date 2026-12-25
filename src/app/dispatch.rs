@@ -8,6 +8,40 @@ use crate::components::theme_editor::ThemeEditor;
 use super::{App, ContextMenuItem, ContextMenuState, InputMode, PendingOp};
 
 impl App {
+    pub(super) fn inspect<T: Send + 'static>(
+        &mut self,
+        message: &str,
+        work: impl FnOnce() -> T + Send + 'static,
+        reply: impl FnOnce(u64, Result<T, String>) -> Action + Send + 'static,
+    ) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        if let Some(scans) = &self.dual_pane.scans {
+            let task = scans.submit(work, move |result| reply(id, result));
+            self.inspection = Some((id, task));
+            self.dialog = Some(Dialog::info(format!("{message}... Esc cancels")));
+        } else {
+            self.dispatch(reply(0, Ok(work())));
+        }
+    }
+
+    pub(super) fn accept_inspection(&mut self, id: u64) -> bool {
+        if id == 0 && self.dual_pane.scans.is_none() {
+            return true;
+        }
+        if self
+            .inspection
+            .as_ref()
+            .is_some_and(|(current, _)| *current == id)
+        {
+            self.inspection = None;
+            self.dialog = None;
+            return true;
+        }
+        false
+    }
+
     pub(super) fn dispatch(&mut self, action: Action) {
         self.route(action);
         if self.dialog.is_none() {
@@ -26,6 +60,18 @@ impl App {
     fn route(&mut self, action: Action) {
         // Task stream actions are processed regardless of any modal state so that
         // background output keeps flowing while theme editor or dialogs are open.
+        if let Action::DrivesReady(id, result) = action {
+            if self.accept_inspection(id) {
+                match result {
+                    Ok(drives) => {
+                        self.drives_panel =
+                            Some(crate::components::drives_panel::DrivesPanel::new(drives))
+                    }
+                    Err(e) => self.notify(Dialog::error(e)),
+                }
+            }
+            return;
+        }
         if let Action::LocalListing {
             side,
             id,
@@ -262,14 +308,20 @@ impl App {
                 if let Some(side) = for_side {
                     self.dual_pane.active = side;
                 }
-                let drives = crate::fs::drives::list_drives();
-                self.drives_panel = Some(crate::components::drives_panel::DrivesPanel::new(drives));
+                self.inspect(
+                    "Reading drives",
+                    crate::fs::drives::list_drives,
+                    Action::DrivesReady,
+                );
             }
             Action::DriveNavigate | Action::DriveClose => {}
             Action::OpenThemeEditor => {
                 self.theme_editor = Some(ThemeEditor::new());
             }
             Action::DismissDialog => {
+                if let Some((_, task)) = self.inspection.take() {
+                    task.abort();
+                }
                 self.dialog = None;
             }
             Action::DialogScrollUp => {

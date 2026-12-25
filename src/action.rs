@@ -186,6 +186,7 @@ pub enum Action {
         path: String,
     },
     RemoteNavigate(String),
+    DrivesReady(u64, Result<Vec<crate::fs::drives::DriveEntry>, String>),
     LocalListing {
         side: PaneSide,
         id: u64,
