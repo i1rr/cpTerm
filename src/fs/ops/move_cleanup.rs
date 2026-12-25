@@ -26,8 +26,48 @@ struct Stamp {
     file: Option<(u64, SystemTime)>,
 }
 
+/// The overwrite choice covers only the entries shown during preflight.
+#[derive(Default)]
+pub(crate) struct MoveConflicts(std::collections::HashMap<PathBuf, Stamp>);
+
+fn destination_stamp(path: &Path) -> io::Result<Stamp> {
+    let parent = Dir::open_ambient_dir(
+        path.parent()
+            .ok_or_else(|| io::Error::other("Missing parent"))?,
+        ambient_authority(),
+    )?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("Missing name"))?;
+    let meta = parent.symlink_metadata(name)?;
+    if super::capability_link(&meta) || !(meta.is_dir() || meta.is_file()) {
+        return Err(io::Error::other("Cannot overwrite a link or special file"));
+    }
+    stamp(&parent, name, meta.is_dir())
+}
+
+impl MoveConflicts {
+    pub(crate) fn inspect(pairs: &[(PathBuf, PathBuf)]) -> io::Result<Self> {
+        let mut entries = std::collections::HashMap::new();
+        for path in super::copy_conflicts(pairs) {
+            entries.insert(path.clone(), destination_stamp(&path)?);
+        }
+        Ok(Self(entries))
+    }
+
+    pub(crate) fn contains(&self, path: &Path) -> bool {
+        self.0.contains_key(path)
+    }
+
+    pub(super) fn approved(&self, path: &Path) -> bool {
+        self.0
+            .get(path)
+            .is_some_and(|old| destination_stamp(path).is_ok_and(|now| now == *old))
+    }
+}
+
 impl MoveCleanup {
-    pub(super) fn copy(src: &Path, dest: &Path) -> io::Result<Self> {
+    pub(super) fn copy(src: &Path, dest: &Path, conflicts: &MoveConflicts) -> io::Result<Self> {
         let base = src
             .parent()
             .ok_or_else(|| io::Error::other("missing source parent"))?;
@@ -46,7 +86,7 @@ impl MoveCleanup {
         super::copy_tree(
             src,
             dest,
-            &|_| true,
+            &|path| conflicts.approved(path),
             &mut |src, is_dir| plan.record(src, is_dir),
             None,
         )?;
@@ -133,6 +173,50 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn move_merge_preserves_late_children_and_source() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("src");
+        let dest = root.path().join("dest");
+        for d in [&src, &dest] {
+            fs::create_dir(d).unwrap();
+        }
+        fs::write(src.join("file"), "source").unwrap();
+        let approved = MoveConflicts::inspect(&[(src.clone(), dest.clone())]).unwrap();
+        fs::write(dest.join("file"), "new").unwrap();
+        assert!(MoveCleanup::copy(&src, &dest, &approved).is_err());
+        assert_eq!(fs::read(dest.join("file")).unwrap(), b"new");
+        assert_eq!(fs::read(src.join("file")).unwrap(), b"source");
+    }
+
+    #[tokio::test]
+    async fn move_rechecks_the_confirmed_destination() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("src");
+        let dest = root.path().join("dest");
+        fs::write(&src, "source").unwrap();
+        let pairs = vec![(src.clone(), dest.clone())];
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        fs::write(&dest, "new").unwrap();
+        crate::fs::ops::move_entries(pairs.clone(), tx.clone()).await;
+        assert!(matches!(
+            rx.recv().await,
+            Some(crate::action::Action::OperationError(..))
+        ));
+        let approved = MoveConflicts::inspect(&pairs).unwrap();
+        fs::write(&dest, "updated").unwrap();
+        super::super::move_approved(pairs.clone(), approved, tx.clone().into()).await;
+        assert!(matches!(
+            rx.recv().await,
+            Some(crate::action::Action::OperationError(..))
+        ));
+        assert_eq!(fs::read(&dest).unwrap(), b"updated");
+        let approved = MoveConflicts::inspect(&pairs).unwrap();
+        super::super::move_approved(pairs, approved, tx.into()).await;
+        assert_eq!(fs::read(dest).unwrap(), b"source");
+        assert!(!src.exists());
+    }
+
+    #[test]
     fn cross_device_cleanup_preserves_arrivals_and_changed_files() {
         let root = tempfile::tempdir().unwrap();
         let src = root.path().join("src");
@@ -140,7 +224,7 @@ mod tests {
         fs::create_dir(&src).unwrap();
         fs::write(src.join("copied"), "original").unwrap();
         fs::write(src.join("edited"), "before").unwrap();
-        let plan = MoveCleanup::copy(&src, &dest).unwrap();
+        let plan = MoveCleanup::copy(&src, &dest, &MoveConflicts::default()).unwrap();
         fs::write(src.join("arrived"), "new").unwrap();
         fs::write(src.join("edited"), "after copy").unwrap();
         assert!(plan.finish().is_err());

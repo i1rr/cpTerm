@@ -14,6 +14,7 @@ mod copy_progress;
 mod move_cleanup;
 mod staged_copy;
 use move_cleanup::MoveCleanup;
+pub(crate) use move_cleanup::MoveConflicts;
 
 #[derive(Clone)]
 pub struct OperationEvents {
@@ -183,33 +184,89 @@ fn copy_blocking(
     tx.complete(format!("Copied {} item(s)", done));
 }
 
+/// Publish a new name without allowing a late destination to be replaced.
+pub(crate) fn rename_new(src: &Path, target: &Path) -> io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        renameat_with(CWD, src, CWD, target, RenameFlags::NOREPLACE).map_err(Into::into)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+        fn wide(path: &Path) -> io::Result<Vec<u16>> {
+            let mut units: Vec<_> = path.as_os_str().encode_wide().collect();
+            if units.contains(&0) {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid path"));
+            }
+            units.push(0);
+            Ok(units)
+        }
+        let (src, target) = (wide(src)?, wide(target)?);
+        // Both NUL-terminated paths remain live. Zero flags forbid replacement
+        // and let our own cross-volume handler manage the copy.
+        if unsafe { MoveFileExW(src.as_ptr(), target.as_ptr(), 0) } == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (src, target);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Exclusive rename unavailable",
+        ))
+    }
+}
+
 /// Move a list of (source, target) pairs.
 pub async fn move_entries(pairs: Vec<(PathBuf, PathBuf)>, tx: impl Into<OperationEvents>) {
-    let tx = tx.into();
+    move_approved(pairs, MoveConflicts::default(), tx.into()).await;
+}
+
+pub(crate) async fn move_approved(
+    pairs: Vec<(PathBuf, PathBuf)>,
+    conflicts: MoveConflicts,
+    tx: OperationEvents,
+) {
     let errors = tx.clone();
-    if let Err(e) = tokio::task::spawn_blocking(move || move_blocking(pairs, tx)).await {
+    if let Err(e) = tokio::task::spawn_blocking(move || move_blocking(pairs, conflicts, tx)).await {
         errors.error(format!("move worker failed: {e}"));
     }
 }
 
-fn move_blocking(pairs: Vec<(PathBuf, PathBuf)>, tx: OperationEvents) {
+fn move_blocking(pairs: Vec<(PathBuf, PathBuf)>, conflicts: MoveConflicts, tx: OperationEvents) {
     let total = pairs.len() as u64;
     let mut done = 0u64;
 
     for (src, target) in &pairs {
-        let result = fs::rename(src, target).or_else(|e| {
+        let result = if conflicts.approved(target) {
+            fs::rename(src, target)
+        } else if conflicts.contains(target) {
+            Err(io::Error::other(
+                "Move destination changed. Review conflicts again.",
+            ))
+        } else {
+            rename_new(src, target)
+        }
+        .or_else(|e| {
             if e.kind() != io::ErrorKind::CrossesDevices {
                 return Err(e);
             }
-            MoveCleanup::copy(src, target)?.finish().map_err(|e| {
-                io::Error::new(
-                    e.kind(),
-                    format!(
-                        "copied to {}, source cleanup incomplete: {e}",
-                        target.display()
-                    ),
-                )
-            })
+            MoveCleanup::copy(src, target, &conflicts)?
+                .finish()
+                .map_err(|e| {
+                    io::Error::new(
+                        e.kind(),
+                        format!(
+                            "copied to {}, source cleanup incomplete: {e}",
+                            target.display()
+                        ),
+                    )
+                })
         });
 
         match result {

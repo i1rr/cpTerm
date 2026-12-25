@@ -46,13 +46,13 @@ impl App {
             PendingOp::Copy { pairs, .. } => {
                 self.copy_files(pairs, Default::default());
             }
-            PendingOp::Move { pairs } => {
+            PendingOp::Move { pairs, conflicts } => {
                 let events = self.start_file_operation(
                     "Moving",
                     pairs.len(),
                     pairs.iter().map(|(_, t)| t.clone()).collect(),
                 );
-                tokio::spawn(ops::move_entries(pairs, events));
+                tokio::spawn(ops::move_approved(pairs, conflicts, events));
             }
             PendingOp::Delete(sources) => {
                 let events = self.start_file_operation("Deleting", sources.len(), Vec::new());
@@ -224,7 +224,7 @@ impl App {
             self.dialog = Some(Dialog::error("Rename destination already exists"));
             return;
         }
-        if let Err(e) = std::fs::rename(&old_path, &new_path) {
+        if let Err(e) = ops::rename_new(&old_path, &new_path) {
             self.dialog = Some(Dialog::error(format!("Rename failed: {}", e)));
         }
         if let Some(e) = self.dual_pane.active_explorer_mut() {
@@ -438,10 +438,19 @@ impl App {
                     }
                     let dest = self.dual_pane.inactive_dir();
                     let pairs = ops::build_pairs(&sources, &dest);
-                    let conflicts = ops::find_conflicts(&pairs);
+                    let conflicts = match ops::MoveConflicts::inspect(&pairs) {
+                        Ok(c) => c,
+                        Err(e) => {
+                            self.dialog =
+                                Some(Dialog::error(format!("Move preflight failed: {e}")));
+                            return true;
+                        }
+                    };
                     let count = pairs.len();
-                    self.pending_op = Some(PendingOp::Move { pairs });
-                    if conflicts.is_empty() {
+                    let conflict_count =
+                        pairs.iter().filter(|(_, p)| conflicts.contains(p)).count();
+                    self.pending_op = Some(PendingOp::Move { pairs, conflicts });
+                    if conflict_count == 0 {
                         self.dialog = Some(Dialog::confirm(
                             "Move",
                             format!("Move {} item(s) to {}?", count, dest.display()),
@@ -452,7 +461,7 @@ impl App {
                             format!(
                                 "{} of {} item(s) already exist in {}\n\n\
                                  (O)verwrite  (R)ename  Esc: Cancel",
-                                conflicts.len(),
+                                conflict_count,
                                 count,
                                 dest.display()
                             ),
@@ -513,9 +522,12 @@ impl App {
                                 conflicts: Default::default(),
                             }
                         }
-                        PendingOp::Move { mut pairs } => {
+                        PendingOp::Move { mut pairs, .. } => {
                             ops::rename_conflicts(&mut pairs);
-                            PendingOp::Move { pairs }
+                            PendingOp::Move {
+                                pairs,
+                                conflicts: Default::default(),
+                            }
                         }
                         other => other,
                     };

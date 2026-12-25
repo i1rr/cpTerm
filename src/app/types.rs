@@ -129,6 +129,7 @@ pub(crate) enum PendingOp {
     },
     Move {
         pairs: Vec<(PathBuf, PathBuf)>,
+        conflicts: crate::fs::ops::MoveConflicts,
     },
     Delete(Vec<PathBuf>),
     CloseEditor,

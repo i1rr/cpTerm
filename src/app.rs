@@ -298,6 +298,7 @@ mod tests {
         assert!(!status_line(&mut app).contains("Copying "));
 
         app.execute_op(PendingOp::Move {
+            conflicts: Default::default(),
             pairs: vec![(src.clone(), work.path().join("moved"))],
         });
         assert!(status_line(&mut app).contains("Moving 0 of 1"));
