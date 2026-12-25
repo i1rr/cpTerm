@@ -155,7 +155,7 @@ impl App {
             return vec![];
         };
         let mut sources = explorer.selected_paths();
-        if sources.is_empty()
+        if explorer.selected.is_empty()
             && let Some(entry) = explorer.current_entry()
         {
             sources.push(entry.path.clone());
@@ -330,8 +330,84 @@ impl App {
         }
     }
 
+    fn operation_preview(&self) -> Option<(String, bool)> {
+        let (mut names, hidden) = if let Some(e) = self.dual_pane.active_explorer() {
+            let visible = crate::components::selection::visible(&e.selected, &e.filtered);
+            let hidden = e.selected.len() - visible.len();
+            let names = if e.selected.is_empty() {
+                e.current_entry()
+                    .map(|x| x.name.as_str())
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            } else {
+                visible
+                    .iter()
+                    .take(4)
+                    .map(|&i| e.entries[i].name.as_str())
+                    .collect()
+            };
+            (names, hidden)
+        } else {
+            let e = self.dual_pane.active_remote()?;
+            let entries = e.selected_remote_entries();
+            let hidden = e.selected.len().saturating_sub(entries.len());
+            (
+                entries.iter().take(4).map(|x| x.name.as_str()).collect(),
+                hidden,
+            )
+        };
+        let mut text = String::new();
+        if hidden > 0 {
+            text.push_str(&format!(
+                "\n{hidden} hidden selection(s) excluded. Clear the filter to include them."
+            ));
+        }
+        if names.is_empty() && hidden == 0 {
+            return None;
+        }
+        let empty = names.is_empty();
+        let more = names.len() > 3;
+        names.truncate(3);
+        for name in names {
+            text.push_str(&format!("\n{name:?}"));
+        }
+        if more {
+            text.push_str("\n...");
+        }
+        Some((text, empty))
+    }
+
     /// Handle FS-related actions. Returns true if the action was consumed.
     pub(super) fn dispatch_fs(&mut self, action: Action) -> bool {
+        if matches!(
+            action,
+            Action::CopySelected | Action::MoveSelected | Action::DeleteSelected
+        ) {
+            let Some((preview, empty)) = self.operation_preview() else {
+                return true;
+            };
+            if empty {
+                self.dialog = Some(Dialog::info(format!(
+                    "No selected items are visible.{preview}"
+                )));
+                return true;
+            }
+            self.prepare_operation(action);
+            if let Some(Dialog {
+                kind:
+                    crate::components::dialog::DialogKind::Confirm { message, .. }
+                    | crate::components::dialog::DialogKind::Conflict { message, .. },
+                ..
+            }) = &mut self.dialog
+            {
+                message.push_str(&preview);
+            }
+            return true;
+        }
+        self.dispatch_file_result(action)
+    }
+
+    fn prepare_operation(&mut self, action: Action) -> bool {
         match action {
             Action::CopySelected => {
                 let active_is_remote = self.dual_pane.active_remote().is_some();
@@ -430,7 +506,7 @@ impl App {
 
                 if active_is_remote || inactive_is_remote {
                     // For remote panes, treat Move as Copy (moving across hosts is complex)
-                    self.dispatch_fs(Action::CopySelected);
+                    self.prepare_operation(Action::CopySelected);
                 } else {
                     let sources = self.get_operation_sources();
                     if sources.is_empty() {
@@ -501,6 +577,12 @@ impl App {
                 }
                 true
             }
+            _ => false,
+        }
+    }
+
+    fn dispatch_file_result(&mut self, action: Action) -> bool {
+        match action {
             Action::ConflictOverwrite => {
                 if let Some(op) = self.pending_op.take() {
                     if let PendingOp::Copy { pairs, conflicts } = op {

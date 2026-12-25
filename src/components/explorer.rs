@@ -99,9 +99,9 @@ impl Explorer {
     }
 
     pub fn selected_paths(&self) -> Vec<PathBuf> {
-        self.selected
-            .iter()
-            .map(|&i| self.entries[i].path.clone())
+        super::selection::visible(&self.selected, &self.filtered)
+            .into_iter()
+            .map(|i| self.entries[i].path.clone())
             .collect()
     }
 
@@ -227,13 +227,7 @@ impl Explorer {
                 None
             }
             Action::SelectAll => {
-                if self.selected.is_empty() {
-                    for &i in &self.filtered {
-                        self.selected.insert(i);
-                    }
-                } else {
-                    self.selected.clear();
-                }
+                super::selection::toggle_all(&mut self.selected, &self.filtered);
                 None
             }
             Action::DeselectAll => {
@@ -247,6 +241,7 @@ impl Explorer {
             // Filter actions
             Action::StartFilter => {
                 self.filter_text = Some(String::new());
+                self.apply_filter();
                 None
             }
             Action::FilterInput(ch) => {

@@ -257,6 +257,45 @@ mod tests {
         assert!(!dir.path().join("alpha3").exists());
     }
 
+    #[test]
+    fn filtered_operations_exclude_hidden_selections_and_show_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        for name in ["bravo", "charlie"] {
+            std::fs::write(dir.path().join(name), name).unwrap();
+        }
+        let mut app = make_app();
+        app.dual_pane = DualPane::new(dir.path().into(), dest.path().into(), PaneSide::Left);
+        app.dispatch(Action::MoveDown);
+        app.dispatch(Action::ToggleSelect);
+        app.dispatch(Action::StartFilter);
+        app.dispatch(Action::FilterInput('c'));
+        app.dispatch(Action::FilterConfirm);
+        app.dispatch(Action::MoveDown);
+        app.dispatch(Action::DeleteSelected);
+        assert!(app.pending_op.is_none());
+        app.dispatch(Action::DismissDialog);
+        app.dispatch(Action::SelectAll);
+        for action in [
+            Action::CopySelected,
+            Action::MoveSelected,
+            Action::DeleteSelected,
+        ] {
+            app.dispatch(action);
+            assert_eq!(app.get_operation_sources(), [dir.path().join("charlie")]);
+            let crate::components::dialog::DialogKind::Confirm { message, .. } =
+                &app.dialog.as_ref().unwrap().kind
+            else {
+                panic!("expected confirmation")
+            };
+            assert!(message.contains("charlie") && message.contains("1 hidden"));
+            app.dispatch(Action::DismissDialog);
+        }
+        app.dispatch(Action::StartFilter);
+        assert_eq!(app.dual_pane.active_explorer().unwrap().filtered.len(), 2);
+        assert_eq!(app.get_operation_sources().len(), 2);
+    }
+
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
     }

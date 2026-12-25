@@ -85,15 +85,8 @@ impl RemoteExplorer {
             .map(|&i| &self.entries[i])
     }
 
-    #[allow(dead_code)]
     pub fn selected_entries(&self) -> Vec<&RemoteEntry> {
-        if self.selected.is_empty() {
-            if let Some(entry) = self.current_entry() {
-                return vec![entry];
-            }
-            return vec![];
-        }
-        self.selected.iter().map(|&i| &self.entries[i]).collect()
+        self.selected_remote_entries()
     }
 
     pub fn selected_remote_entries(&self) -> Vec<&RemoteEntry> {
@@ -103,7 +96,10 @@ impl RemoteExplorer {
             }
             return vec![];
         }
-        self.selected.iter().map(|&i| &self.entries[i]).collect()
+        super::selection::visible(&self.selected, &self.filtered)
+            .into_iter()
+            .map(|i| &self.entries[i])
+            .collect()
     }
 
     /// Returns the parent path string, or None if already at root.
@@ -214,13 +210,7 @@ impl RemoteExplorer {
                 None
             }
             Action::SelectAll => {
-                if self.selected.is_empty() {
-                    for &i in &self.filtered {
-                        self.selected.insert(i);
-                    }
-                } else {
-                    self.selected.clear();
-                }
+                super::selection::toggle_all(&mut self.selected, &self.filtered);
                 None
             }
             Action::DeselectAll => {
@@ -229,6 +219,7 @@ impl RemoteExplorer {
             }
             Action::StartFilter => {
                 self.filter_text = Some(String::new());
+                self.apply_filter();
                 None
             }
             Action::FilterInput(ch) => {

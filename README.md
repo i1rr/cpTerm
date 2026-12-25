@@ -175,6 +175,10 @@ closed. If a connection drops, retry the same filename. A hidden
 | `Ctrl+Z` | Minimize / restore task window |
 | `Ctrl+Q` | Quit |
 
+While filtering, copy, move and delete use visible selections only. Confirmations
+show sample names and the number excluded. Clear the filter with Esc to include
+hidden selections. Ctrl+A toggles the visible entries.
+
 Type any printable character in normal mode to open an inline command line.
 `cd <path>` navigates the active pane. Other commands run through the system shell in local panes.
 
