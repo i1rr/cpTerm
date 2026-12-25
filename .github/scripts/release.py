@@ -31,6 +31,44 @@ def version():
     return value
 
 
+def inventory(target):
+    # Keep target filtering and feature resolution identical to the release build.
+    graph = subprocess.check_output([
+        "cargo", "tree", "--locked", "--target", target, "--edges", "normal,build",
+        "--prefix", "none", "--format", "{p}",
+    ], encoding="utf-8")
+    lock = tomllib.loads(Path("Cargo.lock").read_text(encoding="utf-8"))
+    hashes = {(p["name"], p["version"]): p["checksum"] for p in lock["package"] if "source" in p}
+    components = []
+    seen = set()
+    for line in graph.splitlines():
+        if not line.strip():
+            continue
+        name, tag, *_ = line.split()
+        key = name, tag.removeprefix("v")
+        if name == "cpt" or key in seen:
+            continue
+        seen.add(key)
+        components.append({"type": "library", "name": name, "version": key[1],
+                           "purl": f"pkg:cargo/{name}@{key[1]}",
+                           "hashes": [{"alg": "SHA-256", "content": hashes[key]}]})
+    sources = json.loads(Path(".github/scripts/native_sources.json").read_text(encoding="utf-8"))
+    for source in sources:
+        if (source["crate"], source["crate_version"]) not in seen:
+            raise ValueError(f"Missing target binding {source['crate']}")
+        components.append({
+            "type": "library", "name": source["name"], "version": source["version"],
+            "externalReferences": [{"type": "vcs",
+                                    "url": source["repository"] + "/commit/" + source["commit"]}],
+        })
+    manifest = {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+                "metadata": {"component": {"type": "application", "name": "cpt", "version": version()},
+                             "properties": [{"name": "cpt:target", "value": target},
+                                            {"name": "cpt:commit", "value": os.environ["GITHUB_SHA"]}]},
+                "components": components}
+    return json.dumps(manifest, indent=2).encode() + b"\n"
+
+
 def package(target):
     archive_name = TARGETS[target]
     binary_name = "cpt.exe" if target.endswith("windows-msvc") else "cpt"
@@ -43,6 +81,7 @@ def package(target):
     files = {binary_name: binary.read_bytes(),
              "README.md": Path("README.md").read_bytes(), "BUILD.json": metadata}
     files["THIRD_PARTY_NOTICES.txt"] = Path("THIRD_PARTY_NOTICES.txt").read_bytes()
+    files["sbom.cdx.json"] = inventory(target)
     Path("dist").mkdir(exist_ok=True)
     output = Path("dist", archive_name)
     if output.suffix == ".zip":

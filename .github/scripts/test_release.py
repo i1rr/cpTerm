@@ -46,20 +46,20 @@ class ReleaseTests(unittest.TestCase):
                 binary = Path("target", target, "release", binary_name)
                 binary.parent.mkdir(parents=True)
                 binary.write_bytes(b"native binary")
-                with patch.object(release.subprocess, "run") as run:
+                with patch.object(release, "inventory", return_value=b"{}"), patch.object(release.subprocess, "run") as run:
                     release.package(target)
                 self.assertEqual(run.call_args.args[0], [str(binary.resolve()), "--help"])
                 self.assertNotEqual(Path(run.call_args.kwargs["cwd"]), Path.cwd())
                 archive_path = Path("dist", name)
                 if name.endswith(".zip"):
                     with zipfile.ZipFile(archive_path) as archive:
-                        self.assertEqual(set(archive.namelist()), {binary_name, "README.md", "BUILD.json", "THIRD_PARTY_NOTICES.txt"})
+                        self.assertEqual(set(archive.namelist()), {binary_name, "README.md", "BUILD.json", "THIRD_PARTY_NOTICES.txt", "sbom.cdx.json"})
                         self.assertIn(b"Test license", archive.read("THIRD_PARTY_NOTICES.txt"))
                         self.assertEqual(archive.read(binary_name), b"native binary")
                         metadata = json.loads(archive.read("BUILD.json"))
                 else:
                     with tarfile.open(archive_path) as archive:
-                        self.assertEqual(set(archive.getnames()), {binary_name, "README.md", "BUILD.json", "THIRD_PARTY_NOTICES.txt"})
+                        self.assertEqual(set(archive.getnames()), {binary_name, "README.md", "BUILD.json", "THIRD_PARTY_NOTICES.txt", "sbom.cdx.json"})
                         self.assertIn(b"Test license", archive.extractfile("THIRD_PARTY_NOTICES.txt").read())
                         self.assertEqual(archive.getmember(binary_name).mode, 0o755)
                         self.assertEqual(archive.extractfile(binary_name).read(), b"native binary")
@@ -71,6 +71,20 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 release.package("x86_64-unknown-linux-gnu")
         self.assertFalse(Path("dist").exists())
+
+    def test_inventory_checks_target_versions_and_native_sources(self):
+        Path("Cargo.lock").write_text('[[package]]\nname="native-sys"\nversion="1"\nsource="registry"\nchecksum="' +
+                                      "b" * 64 + '"\n', encoding="utf-8")
+        path = Path(".github/scripts/native_sources.json")
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps([dict(crate="native-sys", crate_version="1", name="native", version="2",
+                                         repository="https://example.org/test", commit="c"*40)]), encoding="utf-8")
+        with patch.object(release.subprocess, "check_output", return_value="cpt v1.2.3\nnative-sys v1\nnative-sys v1 (*)"):
+            bom = json.loads(release.inventory("sample-target"))
+            self.assertEqual([p["name"] for p in bom["components"]], ["native-sys", "native"])
+        with patch.object(release.subprocess, "check_output", return_value="cpt v1.2.3"):
+            with self.assertRaises(ValueError):
+                release.inventory("sample-target")
 
     def test_missing_release_is_stable(self):
         with patch.object(release, "release_info", return_value=None):
