@@ -36,6 +36,7 @@ pub struct Explorer {
     pub scroll_offset: usize,
     page_size: usize,
     pub selected: HashSet<usize>,
+    selected_bytes: u128,
     pub filter_text: Option<String>,
     /// Paths of newly created/copied/extracted files, highlighted until focused.
     pub new_files: HashSet<PathBuf>,
@@ -57,6 +58,7 @@ impl Explorer {
             scroll_offset: 0,
             page_size: 20,
             selected: HashSet::new(),
+            selected_bytes: 0,
             filter_text: None,
             new_files: HashSet::new(),
         };
@@ -145,6 +147,7 @@ impl Explorer {
             self.new_files.retain(|path| files.contains(path.as_path()));
         }
         self.selected.clear();
+        self.selected_bytes = 0;
         self.apply_filter();
         if let Some(focus) = focus
             && let Some(i) = self
@@ -211,7 +214,7 @@ impl Explorer {
     }
 
     pub fn selected_total_size(&self) -> u64 {
-        self.selected.iter().map(|&i| self.entries[i].size).sum()
+        self.selected_bytes.min(u128::from(u64::MAX)) as u64
     }
 
     /// Remove the file at the current cursor position from the new_files set.
@@ -274,8 +277,10 @@ impl Explorer {
                 if let Some(idx) = self.entry_index_at_cursor() {
                     if self.selected.contains(&idx) {
                         self.selected.remove(&idx);
+                        self.selected_bytes -= u128::from(self.entries[idx].size);
                     } else {
                         self.selected.insert(idx);
+                        self.selected_bytes += u128::from(self.entries[idx].size);
                     }
                 }
                 // Move down after toggle
@@ -286,10 +291,16 @@ impl Explorer {
             }
             Action::SelectAll => {
                 super::selection::toggle_all(&mut self.selected, &self.filtered);
+                self.selected_bytes = self
+                    .selected
+                    .iter()
+                    .map(|&i| u128::from(self.entries[i].size))
+                    .sum();
                 None
             }
             Action::DeselectAll => {
                 self.selected.clear();
+                self.selected_bytes = 0;
                 None
             }
             Action::Refresh => {
@@ -438,6 +449,23 @@ impl Explorer {
 #[cfg(test)]
 mod scan_tests {
     use super::*;
+    #[test]
+    fn selection_totals_survive_hidden_items_and_large_sizes() {
+        let root = tempfile::tempdir().unwrap();
+        for file in ["one", "two"] {
+            std::fs::write(root.path().join(file), "xy").unwrap();
+        }
+        let mut e = Explorer::new(root.path().into());
+        e.entries[0].size = u64::MAX;
+        e.handle_action(&Action::SelectAll);
+        assert_eq!(e.selected_total_size(), u64::MAX);
+        e.handle_action(&Action::StartFilter);
+        e.handle_action(&Action::FilterInput('n'));
+        e.handle_action(&Action::SelectAll);
+        assert_eq!(e.selected_total_size(), 2);
+        e.handle_action(&Action::DeselectAll);
+        assert_eq!(e.selected_total_size(), 0);
+    }
     #[tokio::test]
     async fn async_parent_navigation_uses_resolved_child_paths() {
         let root = tempfile::tempdir().unwrap();
