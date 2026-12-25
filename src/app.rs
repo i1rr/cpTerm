@@ -36,6 +36,7 @@ pub struct BackgroundedSession {
 }
 
 struct FileProgress {
+    cancel: tokio_util::sync::CancellationToken,
     verb: &'static str,
     done: u64,
     total: u64,
@@ -44,6 +45,7 @@ struct FileProgress {
 }
 
 pub struct App {
+    jobs: Vec<tokio::task::JoinHandle<()>>,
     pub dual_pane: DualPane,
     pub input_mode: InputMode,
     pub dialog: Option<Dialog>,
@@ -119,6 +121,7 @@ impl App {
             task_rx,
             coalesce_progress: true,
             notices: Default::default(),
+            jobs: Vec::new(),
             file_operations: BTreeMap::new(),
             connection: None,
             connecting_to: None,
@@ -245,6 +248,7 @@ mod tests {
             // Raw stream assertions below cover individual worker messages.
             coalesce_progress: false,
             notices: Default::default(),
+            jobs: Vec::new(),
             file_operations: BTreeMap::new(),
             connection: None,
             connecting_to: None,
@@ -380,6 +384,21 @@ mod tests {
         app.dispatch(late);
         assert!(app.dialog.is_none());
         assert_eq!(std::fs::read(dir.path().join("file")).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn quitting_requests_a_safe_stop_and_waits_for_tasks() {
+        let mut app = make_app();
+        app.task = Some(TaskState::new("busy"));
+        app.dispatch(Action::Quit);
+        assert!(!app.should_quit && app.dialog.is_some());
+        app.dispatch(Action::DismissDialog);
+        let events = app.start_file_operation("Moving", 2, vec![]);
+        app.dispatch(Action::Quit);
+        assert!(!events.cancel.is_cancelled());
+        app.dispatch(Action::ConfirmDialog);
+        assert!(events.cancel.is_cancelled());
+        assert!(!app.should_quit);
     }
 
     fn key(code: KeyCode) -> KeyEvent {

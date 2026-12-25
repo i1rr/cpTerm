@@ -7,7 +7,12 @@ use crate::fs::ops;
 use super::{App, InputMode, PendingOp, RenameSource};
 
 impl App {
-    fn start_file_operation(
+    pub(super) fn track_job(&mut self, work: impl Future<Output = ()> + Send + 'static) {
+        self.jobs.retain(|task| !task.is_finished());
+        self.jobs.push(tokio::spawn(work));
+    }
+
+    pub(super) fn start_file_operation(
         &mut self,
         verb: &'static str,
         total: usize,
@@ -22,6 +27,7 @@ impl App {
         self.file_operations.insert(
             events.id,
             super::FileProgress {
+                cancel: events.cancel.clone(),
                 verb,
                 done: 0,
                 total: total as u64,
@@ -42,7 +48,7 @@ impl App {
             pairs.len(),
             pairs.iter().map(|(_, t)| t.clone()).collect(),
         );
-        tokio::spawn(ops::copy_entries_with_overwrites(pairs, overwrites, events));
+        self.track_job(ops::copy_entries_with_overwrites(pairs, overwrites, events));
     }
 
     pub(super) fn execute_op(&mut self, op: PendingOp) {
@@ -57,16 +63,21 @@ impl App {
                     pairs.len(),
                     pairs.iter().map(|(_, t)| t.clone()).collect(),
                 );
-                tokio::spawn(ops::move_approved(pairs, conflicts, events));
+                self.track_job(ops::move_approved(pairs, conflicts, events));
             }
             PendingOp::Delete(sources) => {
                 let events = self.start_file_operation("Deleting", sources.len(), Vec::new());
-                tokio::spawn(ops::delete_entries(sources, events));
+                self.track_job(ops::delete_entries(sources, events));
             }
             // CloseEditor is handled in ConfirmDialog dispatch directly; not routed here.
+            PendingOp::StopLocalJobs => {
+                for op in self.file_operations.values() {
+                    op.cancel.cancel();
+                }
+            }
             PendingOp::CloseEditor => {}
             PendingOp::RemoteDelete { entries, session } => {
-                tokio::spawn(async move {
+                self.track_job(async move {
                     let sess = session.lock().await;
                     let mut errors = Vec::new();
                     let total = entries.len();
@@ -96,7 +107,7 @@ impl App {
                 session,
                 dest,
             } => {
-                tokio::spawn(async move {
+                self.track_job(async move {
                     let sess = session.lock().await;
                     let mut errors = Vec::new();
                     let total = paths.len();
@@ -124,7 +135,7 @@ impl App {
                 session,
                 remote_dest,
             } => {
-                tokio::spawn(async move {
+                self.track_job(async move {
                     let sess = session.lock().await;
                     let mut errors = Vec::new();
                     let total = paths.len();
@@ -195,7 +206,7 @@ impl App {
                     format!("{}/{}", parent_path, new_name_owned)
                 };
                 let tx = self.action_tx.clone();
-                tokio::spawn(async move {
+                self.track_job(async move {
                     let sess = session.lock().await;
                     let result = sess
                         .rename(&old_remote_path, &new_remote_path)
@@ -253,7 +264,7 @@ impl App {
                 format!("{}/{}", current_path, name_owned)
             };
             let tx = self.action_tx.clone();
-            tokio::spawn(async move {
+            self.track_job(async move {
                 let sess = session.lock().await;
                 let result = sess
                     .mkdir(&new_path)
@@ -315,7 +326,7 @@ impl App {
                 let label = unpack_cmd.display();
                 self.task = Some(crate::task::TaskState::new(&label));
                 self.input_mode = InputMode::TaskOutput;
-                tokio::spawn(async move {
+                self.track_job(async move {
                     let action = match unpack_cmd.run_with_paths().await {
                         Ok(paths) => Action::Extracted(paths),
                         Err(e) => Action::TaskError(e),
@@ -722,9 +733,18 @@ impl App {
                 true
             }
             Action::OperationError(id, msg) => {
-                self.file_operations.remove(&id);
+                let mut message = msg;
+                if let Some(op) = self.file_operations.remove(&id)
+                    && op.done > 0
+                {
+                    let count = op.done.min(op.new_files.len() as u64) as usize;
+                    self.dual_pane.mark_new_files(&op.new_files[..count]);
+                    if !op.cancel.is_cancelled() {
+                        message = format!("{} of {} items finished. {message}", op.done, op.total);
+                    }
+                }
                 self.dual_pane.refresh_both();
-                self.notify(Dialog::error(msg));
+                self.notify(Dialog::error(message));
                 true
             }
             Action::CopyFileProgress { id, current } => {

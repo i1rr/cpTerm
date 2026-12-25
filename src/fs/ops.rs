@@ -18,6 +18,7 @@ pub(crate) use move_cleanup::MoveConflicts;
 
 #[derive(Clone)]
 pub struct OperationEvents {
+    pub(crate) cancel: tokio_util::sync::CancellationToken,
     pub(crate) id: u64,
     tx: mpsc::UnboundedSender<Action>,
     latest: Option<crate::action::ProgressSlot>,
@@ -30,6 +31,7 @@ impl From<mpsc::UnboundedSender<Action>> for OperationEvents {
         Self {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             latest: None,
+            cancel: Default::default(),
             tx,
         }
     }
@@ -224,6 +226,12 @@ fn copy_blocking(
     let mut done = 0u64;
 
     for (src, target) in &pairs {
+        if tx.cancel.is_cancelled() {
+            tx.error(format!(
+                "Stopped after {done} of {total} items. Completed changes were kept."
+            ));
+            return;
+        }
         let result = copy_tree(
             src,
             target,
@@ -306,6 +314,12 @@ fn move_blocking(pairs: Vec<(PathBuf, PathBuf)>, conflicts: MoveConflicts, tx: O
     let mut done = 0u64;
 
     for (src, target) in &pairs {
+        if tx.cancel.is_cancelled() {
+            tx.error(format!(
+                "Stopped after {done} of {total} items. Completed changes were kept."
+            ));
+            return;
+        }
         let result = if conflicts.approved(target) {
             fs::rename(src, target)
         } else if conflicts.contains(target) {
@@ -361,6 +375,12 @@ fn delete_blocking(sources: Vec<PathBuf>, tx: OperationEvents) {
     let mut done = 0u64;
 
     for src in &sources {
+        if tx.cancel.is_cancelled() {
+            tx.error(format!(
+                "Stopped after {done} of {total} items. Completed changes were kept."
+            ));
+            return;
+        }
         let result = if src.is_dir() {
             std::fs::remove_dir_all(src)
         } else {
@@ -535,6 +555,21 @@ impl CopyWalker<'_> {
 
 #[cfg(test)]
 mod copy_race_tests {
+    #[tokio::test]
+    async fn cancellation_before_first_item_preserves_source() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("keep");
+        std::fs::write(&path, "x").unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let events = super::OperationEvents::from(tx);
+        events.cancel.cancel();
+        super::delete_entries(vec![path.clone()], events).await;
+        assert!(path.exists());
+        assert!(
+            matches!(rx.recv().await,Some(crate::action::Action::OperationError(_,s)) if s.contains("0 of 1"))
+        );
+    }
+
     #[test]
     fn slow_ui_keeps_one_progress_wakeup_and_reliable_completion() {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();

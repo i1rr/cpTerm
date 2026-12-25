@@ -125,6 +125,7 @@ pub struct ContextMenuItem {
 }
 
 pub(crate) enum PendingOp {
+    StopLocalJobs,
     Copy {
         pairs: Vec<(PathBuf, PathBuf)>,
         conflicts: std::collections::HashSet<PathBuf>,

@@ -297,7 +297,7 @@ impl App {
         self.task = Some(crate::task::TaskState::new(cmd));
         self.input_mode = InputMode::TaskOutput;
         let tx = self.task_tx.clone();
-        tokio::spawn(task::run_task(cmd.to_string(), cwd, tx));
+        self.track_job(task::run_task(cmd.to_string(), cwd, tx));
     }
 
     /// Handle SSH and remote actions. Returns true if the action was consumed.

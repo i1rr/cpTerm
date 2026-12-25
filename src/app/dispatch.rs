@@ -305,6 +305,18 @@ impl App {
                     self.dispatch(Action::CloseEditor);
                     return;
                 }
+                self.jobs.retain(|task| !task.is_finished());
+                if !self.file_operations.is_empty() {
+                    self.dialog=Some(Dialog::confirm("File operations running","Stop after the current top-level item in each local job? Completed changes stay in place. Remote jobs and commands continue. Quit again when finished.").with_operation(PendingOp::StopLocalJobs));
+                    return;
+                }
+                if !self.jobs.is_empty() || self.task.as_ref().is_some_and(|t| t.running) {
+                    self.notify(Dialog::info(
+                        "A task or transfer is still running. Quit again after it finishes.",
+                    ));
+                    return;
+                }
+                self.cancel_connection();
                 self.save_session();
                 self.should_quit = true;
             }
