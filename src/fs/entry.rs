@@ -45,22 +45,33 @@ impl FileEntry {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct Listing {
+    pub entries: Vec<FileEntry>,
+    pub skipped: usize,
+}
+
 pub fn read_directory(dir: &Path) -> Vec<FileEntry> {
-    let read_dir = match std::fs::read_dir(dir) {
-        Ok(rd) => rd,
-        Err(e) => {
-            log::warn!("failed to read directory {}: {}", dir.display(), e);
-            return Vec::new();
+    scan_directory(dir)
+        .map(|list| list.entries)
+        .unwrap_or_default()
+}
+
+pub(crate) fn scan_directory(dir: &Path) -> std::io::Result<Listing> {
+    let mut entries = Vec::new();
+    let mut skipped = 0;
+    for item in dir.read_dir()? {
+        if let Some(entry) = item
+            .ok()
+            .and_then(|item| FileEntry::from_path(&item.path()))
+        {
+            entries.push(entry);
+        } else {
+            skipped += 1;
         }
-    };
-
-    let mut entries: Vec<FileEntry> = read_dir
-        .filter_map(|e| e.ok())
-        .filter_map(|e| FileEntry::from_path(&e.path()))
-        .collect();
-
+    }
     sort_entries(&mut entries, SortColumn::Name, true);
-    entries
+    Ok(Listing { entries, skipped })
 }
 
 pub fn sort_entries(entries: &mut [FileEntry], column: SortColumn, ascending: bool) {

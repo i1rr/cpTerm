@@ -93,7 +93,14 @@ impl App {
             None
         };
         Self {
-            dual_pane: DualPane::new(left_dir, right_dir, active),
+            dual_pane: DualPane::with_scans(
+                left_dir,
+                right_dir,
+                active,
+                tokio::runtime::Handle::try_current()
+                    .ok()
+                    .map(|_| crate::fs::scan::Scans::new(action_tx.clone())),
+            ),
             input_mode: InputMode::Normal,
             dialog: startup_dialog,
             should_quit: false,

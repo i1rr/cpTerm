@@ -53,12 +53,9 @@ impl App {
                 let cursor = bp.cursor;
                 if let Some(entry) = self.bookmarks.entries.get(cursor) {
                     let path = entry.path.clone();
-                    if path.is_dir() {
+                    if self.dual_pane.scans.is_some() || path.is_dir() {
                         if let Some(explorer) = self.dual_pane.active_explorer_mut() {
-                            explorer.current_dir = path;
-                            explorer.filter_text = None;
-                            explorer.cursor = 0;
-                            explorer.refresh();
+                            explorer.navigate(path);
                             return (true, false); // close panel
                         }
                     } else {

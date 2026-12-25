@@ -43,12 +43,9 @@ impl App {
             Action::DriveNavigate => {
                 if let Some(drive) = dp.drives.get(dp.cursor) {
                     let path = drive.path.clone();
-                    if path.is_dir() {
+                    if self.dual_pane.scans.is_some() || path.is_dir() {
                         if let Some(explorer) = self.dual_pane.active_explorer_mut() {
-                            explorer.current_dir = path;
-                            explorer.filter_text = None;
-                            explorer.cursor = 0;
-                            explorer.refresh();
+                            explorer.navigate(path);
                             return (true, false);
                         }
                     } else {

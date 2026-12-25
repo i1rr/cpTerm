@@ -8,11 +8,27 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Row, Table, TableState};
 
 use crate::action::Action;
-use crate::fs::entry::{FileEntry, read_directory};
+use crate::config::PaneSide;
+use crate::fs::entry::{FileEntry, Listing, scan_directory};
+use crate::fs::scan::Scans;
 use crate::theme::Theme;
 use crate::util::{format_date, format_size};
 
+struct Loading {
+    id: u64,
+    dir: PathBuf,
+    task: tokio::task::AbortHandle,
+}
+
+impl Drop for Loading {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
 pub struct Explorer {
+    loader: Option<(PaneSide, Scans)>,
+    loading: Option<Loading>,
     pub current_dir: PathBuf,
     pub entries: Vec<FileEntry>,
     pub filtered: Vec<usize>,
@@ -27,7 +43,13 @@ pub struct Explorer {
 
 impl Explorer {
     pub fn new(dir: PathBuf) -> Self {
+        Self::with_loader(dir, None)
+    }
+
+    pub(crate) fn with_loader(dir: PathBuf, loader: Option<(PaneSide, Scans)>) -> Self {
         let mut explorer = Self {
+            loader,
+            loading: None,
             current_dir: dir,
             entries: Vec::new(),
             filtered: Vec::new(),
@@ -43,13 +65,96 @@ impl Explorer {
     }
 
     pub fn refresh(&mut self) {
-        self.entries = read_directory(&self.current_dir);
+        let target = self
+            .loading
+            .as_ref()
+            .map_or_else(|| self.current_dir.clone(), |l| l.dir.clone());
+        self.navigate(target);
+    }
+
+    pub(crate) fn navigate(&mut self, dir: PathBuf) {
+        let Some((side, pool)) = self.loader.clone() else {
+            if let Ok(list) = scan_directory(&dir) {
+                self.apply_listing(dir, list.entries);
+            }
+            return;
+        };
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let target = dir.clone();
+        let source = dir.clone();
+        let task = pool.submit(
+            move || scan_directory(&source).map_err(|e| e.to_string()),
+            move |result| Action::LocalListing {
+                side,
+                id,
+                dir: target,
+                result: result.flatten(),
+            },
+        );
+        self.loading = Some(Loading { id, dir, task });
+    }
+
+    pub(crate) fn receive(
+        &mut self,
+        id: u64,
+        dir: PathBuf,
+        result: Result<Listing, String>,
+    ) -> Option<String> {
+        if self
+            .loading
+            .as_ref()
+            .is_none_or(|l| l.id != id || l.dir != dir)
+        {
+            return None;
+        }
+        self.loading = None;
+        match result {
+            Ok(list) => {
+                self.apply_listing(dir, list.entries);
+                (list.skipped > 0).then(|| {
+                    format!(
+                        "{} unreadable entries skipped in {}",
+                        list.skipped,
+                        self.current_dir.display()
+                    )
+                })
+            }
+            Err(error) => Some(format!("Could not list {}: {error}", dir.display())),
+        }
+    }
+
+    fn apply_listing(&mut self, dir: PathBuf, entries: Vec<FileEntry>) {
+        let changed = dir != self.current_dir;
+        let focus = if changed {
+            Some(self.current_dir.clone())
+        } else {
+            self.current_entry().map(|e| e.path.clone())
+        };
+        if changed {
+            self.cursor = 0;
+            self.scroll_offset = 0;
+            self.filter_text = None;
+            self.new_files.clear();
+        }
+        self.current_dir = dir;
+        self.entries = entries;
         if !self.new_files.is_empty() {
             let files: HashSet<_> = self.entries.iter().map(|e| e.path.as_path()).collect();
             self.new_files.retain(|path| files.contains(path.as_path()));
         }
         self.selected.clear();
         self.apply_filter();
+        if let Some(focus) = focus
+            && let Some(i) = self
+                .filtered
+                .iter()
+                .position(|&i| self.entries[i].path == focus)
+        {
+            self.cursor = i + 1;
+        }
+
         self.clamp_cursor();
     }
 
@@ -137,11 +242,7 @@ impl Explorer {
                 }
                 if let Some(entry) = self.current_entry() {
                     if entry.is_dir {
-                        let path = entry.path.clone();
-                        self.current_dir = path;
-                        self.filter_text = None;
-                        self.cursor = 0;
-                        self.refresh();
+                        self.navigate(entry.path.clone());
                     } else if crate::util::is_archive(&entry.name) {
                         log::debug!("enter: archive detected: {}", entry.path.display());
                         return Some(Action::UnpackArchive);
@@ -162,20 +263,7 @@ impl Explorer {
             }
             Action::ParentDir => {
                 if let Some(parent) = self.current_dir.parent() {
-                    let prev_dir = self.current_dir.clone();
-                    self.current_dir = parent.to_path_buf();
-                    self.filter_text = None;
-                    self.refresh();
-                    // Try to place cursor on the dir we just left
-                    if let Some(prev_name) = prev_dir.file_name() {
-                        let prev_name = prev_name.to_string_lossy();
-                        for (i, &idx) in self.filtered.iter().enumerate() {
-                            if self.entries[idx].name == *prev_name {
-                                self.cursor = i + 1; // +1 for ".."
-                                break;
-                            }
-                        }
-                    }
+                    self.navigate(parent.to_owned());
                     None
                 } else {
                     // Already at filesystem root: surface the drives picker.
@@ -252,7 +340,10 @@ impl Explorer {
             Style::default().fg(theme.border_unfocused)
         };
 
-        let title = super::viewport::title(&self.current_dir.to_string_lossy(), area.width);
+        let mut title = super::viewport::title(&self.current_dir.to_string_lossy(), area.width);
+        if self.loading.is_some() {
+            title.insert_str(0, "Loading... ");
+        }
         let block = Block::default()
             .borders(Borders::ALL)
             .border_style(border_style)
@@ -341,5 +432,37 @@ impl Explorer {
             .row_highlight_style(Style::default()); // we handle highlight manually
 
         frame.render_stateful_widget(table, area, &mut table_state);
+    }
+}
+
+#[cfg(test)]
+mod scan_tests {
+    use super::*;
+    #[tokio::test]
+    async fn stale_and_failed_loads_leave_the_last_listing_intact() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("keep"), b"x").unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut e = Explorer::new(root.path().into());
+        e.loader = Some((PaneSide::Left, Scans::new(tx)));
+        let missing = root.path().join("missing");
+        e.navigate(missing.clone());
+        let first = e.loading.as_ref().unwrap().id;
+        e.navigate(missing.clone());
+        let second = e.loading.as_ref().unwrap().id;
+        assert!(
+            e.receive(
+                first,
+                missing.clone(),
+                Ok(Listing {
+                    entries: vec![],
+                    skipped: 0
+                })
+            )
+            .is_none()
+        );
+        assert!(e.receive(second, missing, Err("missing".into())).is_some());
+        assert_eq!(e.current_dir, root.path());
+        assert_eq!(e.entries[0].name, "keep");
     }
 }

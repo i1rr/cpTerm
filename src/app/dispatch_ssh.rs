@@ -259,13 +259,17 @@ impl App {
                 self.dual_pane.active_dir().join(&path_str)
             };
 
+            if self.dual_pane.scans.is_some()
+                && let Some(explorer) = self.dual_pane.active_explorer_mut()
+            {
+                explorer.navigate(target);
+                self.input_mode = InputMode::Normal;
+                return;
+            }
             match crate::util::clean_canonicalize(&target) {
                 Ok(resolved) if resolved.is_dir() => {
                     if let Some(explorer) = self.dual_pane.active_explorer_mut() {
-                        explorer.current_dir = resolved;
-                        explorer.filter_text = None;
-                        explorer.cursor = 0;
-                        explorer.refresh();
+                        explorer.navigate(resolved);
                     }
                 }
                 Ok(_) => {
@@ -389,10 +393,22 @@ impl App {
                 let fallback = remote.local_dir.clone();
                 match self.dual_pane.active {
                     PaneSide::Left => {
-                        self.dual_pane.left = PaneContent::Explorer(Explorer::new(fallback))
+                        self.dual_pane.left = PaneContent::Explorer(Explorer::with_loader(
+                            fallback,
+                            self.dual_pane
+                                .scans
+                                .clone()
+                                .map(|s| (self.dual_pane.active, s)),
+                        ))
                     }
                     PaneSide::Right => {
-                        self.dual_pane.right = PaneContent::Explorer(Explorer::new(fallback))
+                        self.dual_pane.right = PaneContent::Explorer(Explorer::with_loader(
+                            fallback,
+                            self.dual_pane
+                                .scans
+                                .clone()
+                                .map(|s| (self.dual_pane.active, s)),
+                        ))
                     }
                 }
                 true
@@ -417,10 +433,22 @@ impl App {
                 let fallback = remote.local_dir.clone();
                 match self.dual_pane.active {
                     PaneSide::Left => {
-                        self.dual_pane.left = PaneContent::Explorer(Explorer::new(fallback))
+                        self.dual_pane.left = PaneContent::Explorer(Explorer::with_loader(
+                            fallback,
+                            self.dual_pane
+                                .scans
+                                .clone()
+                                .map(|s| (self.dual_pane.active, s)),
+                        ))
                     }
                     PaneSide::Right => {
-                        self.dual_pane.right = PaneContent::Explorer(Explorer::new(fallback))
+                        self.dual_pane.right = PaneContent::Explorer(Explorer::with_loader(
+                            fallback,
+                            self.dual_pane
+                                .scans
+                                .clone()
+                                .map(|s| (self.dual_pane.active, s)),
+                        ))
                     }
                 }
                 true

@@ -186,6 +186,12 @@ pub enum Action {
         path: String,
     },
     RemoteNavigate(String),
+    LocalListing {
+        side: PaneSide,
+        id: u64,
+        dir: PathBuf,
+        result: Result<crate::fs::entry::Listing, String>,
+    },
     RemoteListing {
         id: u64,
         session: Arc<tokio::sync::Mutex<crate::ssh::SshSession>>,

@@ -26,6 +26,25 @@ impl App {
     fn route(&mut self, action: Action) {
         // Task stream actions are processed regardless of any modal state so that
         // background output keeps flowing while theme editor or dialogs are open.
+        if let Action::LocalListing {
+            side,
+            id,
+            dir,
+            result,
+        } = action
+        {
+            use crate::{components::dual_pane::PaneContent, config::PaneSide};
+            let pane = match side {
+                PaneSide::Left => &mut self.dual_pane.left,
+                PaneSide::Right => &mut self.dual_pane.right,
+            };
+            if let PaneContent::Explorer(e) = pane
+                && let Some(message) = e.receive(id, dir, result)
+            {
+                self.notify(Dialog::error(message));
+            }
+            return;
+        }
         if let Action::ProgressReady(id, slot) = action {
             let update = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
             if let (Some(value), Some(op)) = (update, self.file_operations.get_mut(&id)) {

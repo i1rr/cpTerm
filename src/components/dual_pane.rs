@@ -40,6 +40,7 @@ impl PaneContent {
 }
 
 pub struct DualPane {
+    pub(crate) scans: Option<crate::fs::scan::Scans>,
     pub left: PaneContent,
     pub right: PaneContent,
     pub active: PaneSide,
@@ -49,11 +50,26 @@ pub struct DualPane {
 
 impl DualPane {
     pub fn new(left_dir: PathBuf, right_dir: PathBuf, active: PaneSide) -> Self {
+        Self::with_scans(left_dir, right_dir, active, None)
+    }
+    pub(crate) fn with_scans(
+        left_dir: PathBuf,
+        right_dir: PathBuf,
+        active: PaneSide,
+        scans: Option<crate::fs::scan::Scans>,
+    ) -> Self {
         Self {
-            left: PaneContent::Explorer(Explorer::new(left_dir)),
-            right: PaneContent::Explorer(Explorer::new(right_dir)),
+            left: PaneContent::Explorer(Explorer::with_loader(
+                left_dir,
+                scans.clone().map(|s| (PaneSide::Left, s)),
+            )),
+            right: PaneContent::Explorer(Explorer::with_loader(
+                right_dir,
+                scans.clone().map(|s| (PaneSide::Right, s)),
+            )),
             active,
             editor_fullscreen: false,
+            scans,
         }
     }
 
@@ -208,8 +224,18 @@ impl DualPane {
         };
         self.editor_fullscreen = false;
         match self.active {
-            PaneSide::Left => self.left = PaneContent::Explorer(Explorer::new(origin_dir)),
-            PaneSide::Right => self.right = PaneContent::Explorer(Explorer::new(origin_dir)),
+            PaneSide::Left => {
+                self.left = PaneContent::Explorer(Explorer::with_loader(
+                    origin_dir,
+                    self.scans.clone().map(|s| (self.active, s)),
+                ))
+            }
+            PaneSide::Right => {
+                self.right = PaneContent::Explorer(Explorer::with_loader(
+                    origin_dir,
+                    self.scans.clone().map(|s| (self.active, s)),
+                ))
+            }
         }
     }
 
