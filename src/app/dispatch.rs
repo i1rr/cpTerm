@@ -38,34 +38,15 @@ impl App {
                 task.finish(code);
             }
 
-            // Diff pre-extraction snapshot to find new files for highlighting
-            let snapshot = self.pre_extract_snapshot.take();
-
-            // Refresh both panes so newly extracted files appear
             self.dual_pane.refresh_both();
-
-            // Mark new files that appeared after extraction
-            if code == 0
-                && let Some((dir, old_files)) = snapshot
-            {
-                let mut new_paths = Vec::new();
-                if let Ok(rd) = std::fs::read_dir(&dir) {
-                    for entry in rd.flatten() {
-                        let path = entry.path();
-                        if !old_files.contains(&path) {
-                            new_paths.push(path);
-                        }
-                    }
-                }
-                if !new_paths.is_empty() {
-                    log::debug!("marking {} new files in {}", new_paths.len(), dir.display());
-                    self.dual_pane.mark_new_files(&new_paths);
-                }
-            }
+            return;
+        }
+        if let Action::Extracted(paths) = action {
+            self.route(Action::TaskComplete(0));
+            self.dual_pane.mark_new_files(&paths);
             return;
         }
         if let Action::TaskError(ref msg) = action {
-            self.pre_extract_snapshot = None;
             log::debug!("task failed");
             if let Some(ref mut task) = self.task {
                 task.push_line(format!("error: {}", msg));

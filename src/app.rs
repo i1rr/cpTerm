@@ -61,8 +61,6 @@ pub struct App {
     task_rx: mpsc::Receiver<Action>,
     notices: std::collections::VecDeque<Dialog>,
     file_operations: BTreeMap<u64, FileProgress>,
-    /// Snapshot of files before archive extraction, for diffing after.
-    pre_extract_snapshot: Option<(PathBuf, std::collections::HashSet<PathBuf>)>,
     /// Host currently being connected to (shown in status bar while async SSH connects).
     connection: Option<(u64, tokio_util::sync::CancellationToken)>,
     pub connecting_to: Option<String>,
@@ -111,7 +109,6 @@ impl App {
             task_rx,
             notices: Default::default(),
             file_operations: BTreeMap::new(),
-            pre_extract_snapshot: None,
             connection: None,
             connecting_to: None,
             ssh_sessions: HashMap::new(),
@@ -235,7 +232,6 @@ mod tests {
             task_rx,
             notices: Default::default(),
             file_operations: BTreeMap::new(),
-            pre_extract_snapshot: None,
             connection: None,
             connecting_to: None,
             ssh_sessions: HashMap::new(),

@@ -71,13 +71,17 @@ impl UnpackCommand {
     }
 
     pub async fn run(self) -> Result<(), String> {
+        self.run_with_paths().await.map(|_| ())
+    }
+
+    pub async fn run_with_paths(self) -> Result<Vec<PathBuf>, String> {
         tokio::task::spawn_blocking(move || self.extract())
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())
     }
 
-    fn extract(&self) -> io::Result<()> {
+    fn extract(&self) -> io::Result<Vec<PathBuf>> {
         let meta = self.archive.metadata()?;
         if !meta.is_file() {
             return Err(io::Error::other("Archive must be a regular file"));
@@ -217,4 +221,33 @@ fn with_stdout<T>(
         )));
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod publication_tests {
+    use super::*;
+    #[tokio::test]
+    async fn report_only_created_top_level_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("test.tar");
+        let mut tar = tar::Builder::new(std::fs::File::create(&archive).unwrap());
+        for name in ["new/a", "new/b", "exists/child", "file"] {
+            let mut h = tar::Header::new_gnu();
+            h.set_mode(0o644);
+            h.set_size(1);
+            h.set_cksum();
+            tar.append_data(&mut h, name, &b"x"[..]).unwrap();
+        }
+        tar.finish().unwrap();
+        drop(tar);
+        let dest = dir.path().join("out");
+        std::fs::create_dir_all(dest.join("exists")).unwrap();
+        let mut paths = resolve_unpack_command(&archive, &dest)
+            .unwrap()
+            .run_with_paths()
+            .await
+            .unwrap();
+        paths.sort();
+        assert_eq!(paths, [dest.join("file"), dest.join("new")]);
+    }
 }

@@ -296,9 +296,6 @@ impl App {
         }
         let dest = self.dual_pane.active_dir().join(dest);
         let dest = dest.as_path();
-        // Snapshot the destination directory before extraction for new-file highlighting
-        let snapshot = self.dual_pane.snapshot_dir(dest);
-
         let cwd = self.dual_pane.active_dir();
         log::debug!(
             "unpack: archive={}, dest={}, cwd={}, active_pane={:?}",
@@ -309,14 +306,13 @@ impl App {
         );
         match crate::fs::archive::resolve_unpack_command(archive, dest) {
             Ok(unpack_cmd) => {
-                self.pre_extract_snapshot = Some((dest.to_path_buf(), snapshot));
                 let tx = self.task_tx.clone();
                 let label = unpack_cmd.display();
                 self.task = Some(crate::task::TaskState::new(&label));
                 self.input_mode = InputMode::TaskOutput;
                 tokio::spawn(async move {
-                    let action = match unpack_cmd.run().await {
-                        Ok(()) => Action::TaskComplete(0),
+                    let action = match unpack_cmd.run_with_paths().await {
+                        Ok(paths) => Action::Extracted(paths),
                         Err(e) => Action::TaskError(e),
                     };
                     let _ = tx.send(action).await;

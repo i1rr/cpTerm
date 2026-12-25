@@ -132,6 +132,7 @@ pub enum Action {
     // Task runner
     TaskLine(String),
     TaskComplete(i32),
+    Extracted(Vec<std::path::PathBuf>),
     TaskError(String),
     TaskMinimize,
     TaskRestore,

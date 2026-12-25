@@ -213,7 +213,7 @@ impl Staged {
         Ok(())
     }
 
-    pub fn publish(mut self, destination: &Path) -> io::Result<()> {
+    pub fn publish(mut self, destination: &Path) -> io::Result<Vec<PathBuf>> {
         let root = open_destination(destination)?;
         // Inspect existing directories first, so a link later in the manifest
         // cannot leave earlier entries visible. Reopen without following links
@@ -223,12 +223,18 @@ impl Staged {
                 check_existing(&parent, path.file_name().expect("validated path"), item)?;
             }
         }
+        let mut created = Vec::new();
         publish_directory(
             &root,
             Path::new(""),
             &mut self.items.iter().peekable(),
             &mut self.data,
-        )
+            &mut created,
+        )?;
+        Ok(created
+            .into_iter()
+            .map(|name| destination.join(name))
+            .collect())
     }
 }
 
@@ -239,6 +245,7 @@ fn publish_directory(
     prefix: &Path,
     entries: &mut std::iter::Peekable<std::collections::btree_map::Iter<'_, PathBuf, Item>>,
     data: &mut File,
+    created: &mut Vec<PathBuf>,
 ) -> io::Result<()> {
     while let Some((path, item)) = entries.next_if(|(path, _)| path.parent() == Some(prefix)) {
         let name = path.file_name().expect("validated path");
@@ -249,7 +256,7 @@ fn publish_directory(
                     create_directory(dir, name, mode)?;
                 }
                 let child = dir.open_dir_nofollow(name)?;
-                let result = publish_directory(&child, path, entries, data);
+                let result = publish_directory(&child, path, entries, data, created);
                 #[cfg(unix)]
                 if !exists && mode & 0o700 != 0o700 {
                     use cap_std::fs::PermissionsExt;
@@ -269,6 +276,9 @@ fn publish_directory(
                 }
             }
             Item::File { .. } => {}
+        }
+        if !exists && prefix.as_os_str().is_empty() {
+            created.push(path.clone());
         }
     }
     Ok(())
