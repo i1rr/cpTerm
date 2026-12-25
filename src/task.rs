@@ -10,7 +10,7 @@ pub const MAX_LINES: usize = 5000;
 #[derive(Debug)]
 pub struct TaskState {
     pub cmd: String,
-    pub lines: Vec<String>,
+    pub lines: std::collections::VecDeque<String>,
     pub running: bool,
     pub exit_code: Option<i32>,
     pub scroll: u16,
@@ -21,7 +21,7 @@ impl TaskState {
     pub fn new(cmd: impl Into<String>) -> Self {
         Self {
             cmd: cmd.into(),
-            lines: Vec::new(),
+            lines: Default::default(),
             running: true,
             exit_code: None,
             scroll: 0,
@@ -33,10 +33,10 @@ impl TaskState {
     /// has scrolled up manually.
     pub fn push_line(&mut self, line: String) {
         if self.lines.len() >= MAX_LINES {
-            self.lines.remove(0);
+            self.lines.pop_front();
             self.scroll = self.scroll.saturating_sub(1);
         }
-        self.lines.push(line);
+        self.lines.push_back(line);
         if self.auto_scroll {
             self.scroll = (self.lines.len() as u16).saturating_sub(1);
         }
