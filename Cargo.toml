@@ -26,7 +26,7 @@ tempfile = "3"
 getrandom = "0.4"
 flate2 = "1"
 tar = { version = "0.4.46", default-features = false }
-zip = { version = "=9.4.1", default-features = false, features = ["deflate-flate2", "deflate64", "bzip2"] }
+zip = { version = "=9.10.0", default-features = false, features = ["deflate-flate2", "deflate64", "bzip2"] }
 cap-std = "4"
 cap-fs-ext = { version = "4", default-features = false, features = ["std"] }
 
