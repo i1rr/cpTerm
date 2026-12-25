@@ -19,6 +19,8 @@ pub struct EditorPane {
     pub read_only: bool,
     pub modified: bool,
     original: String,
+    search: Option<String>,
+    search_error: Option<&'static str>,
     /// Directory from which the editor was opened - restored when editor is closed.
     pub origin_dir: PathBuf,
 }
@@ -67,6 +69,8 @@ impl EditorPane {
             read_only,
             modified: false,
             original: content,
+            search: None,
+            search_error: None,
             origin_dir,
         })
     }
@@ -125,7 +129,53 @@ impl EditorPane {
     /// Process a key event from the app event loop.
     /// Returns `Some(Action)` for app-level actions; `None` if handled internally.
     pub fn handle_key(&mut self, key: KeyEvent) -> Option<Action> {
+        if let Some(query) = &mut self.search {
+            self.search_error = None;
+            match key.code {
+                KeyCode::Esc => {
+                    self.search = None;
+                    let _ = self.textarea.set_search_pattern("");
+                }
+                KeyCode::Backspace => {
+                    query.pop();
+                }
+                KeyCode::Char(ch)
+                    if !key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
+                    query.push(ch)
+                }
+                KeyCode::Enter | KeyCode::Down | KeyCode::Up if !query.is_empty() => {
+                    let first = self
+                        .textarea
+                        .search_pattern()
+                        .is_none_or(|pattern| pattern.as_str() != query);
+                    if first && self.textarea.set_search_pattern(query.as_str()).is_err() {
+                        self.search_error = Some("Invalid pattern");
+                        return None;
+                    }
+                    let backwards =
+                        key.code == KeyCode::Up || key.modifiers.contains(KeyModifiers::SHIFT);
+                    let found = if backwards {
+                        self.textarea.search_back(first)
+                    } else {
+                        self.textarea.search_forward(first)
+                    };
+                    if !found {
+                        self.search_error = Some("No match");
+                    }
+                }
+                _ => {}
+            }
+            return None;
+        }
+
         match (key.modifiers, key.code) {
+            (KeyModifiers::CONTROL, KeyCode::Char('f')) => {
+                self.search = Some(String::new());
+                return None;
+            }
             // Ctrl+S - save
             (KeyModifiers::CONTROL, KeyCode::Char('s')) => {
                 return Some(Action::SaveEditor);
@@ -220,10 +270,17 @@ impl EditorPane {
             Span::styled(pos, Style::default().fg(theme.border_unfocused)),
         ]);
 
-        let block = Block::default()
+        let mut block = Block::default()
             .borders(Borders::ALL)
             .border_style(border_style)
             .title(title);
+        if let Some(query) = &self.search {
+            block = block.title_bottom(format!(
+                " Find: {query}_  {} ",
+                self.search_error
+                    .unwrap_or("Enter next / Up previous / Esc close")
+            ));
+        }
 
         // Render the border block first, then put the textarea inside it
         let inner = block.inner(area);
@@ -245,6 +302,27 @@ impl EditorPane {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_matches_unicode_moves_both_ways_and_never_edits() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("text");
+        std::fs::write(&path, "a猫猫").unwrap();
+        let mut e = EditorPane::open(path, d.path().into(), true).unwrap();
+        e.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        e.handle_key(key(KeyCode::Char('[')));
+        e.handle_key(key(KeyCode::Enter));
+        assert!(e.search_error.is_some());
+        e.handle_key(key(KeyCode::Backspace));
+        e.handle_key(key(KeyCode::Char('猫')));
+        for (code, col) in [(KeyCode::Enter, 1), (KeyCode::Enter, 2), (KeyCode::Up, 1)] {
+            e.handle_key(key(code));
+            assert_eq!(e.cursor(), (0, col));
+        }
+        assert!(e.handle_key(key(KeyCode::Esc)).is_none());
+        assert!(!e.modified && e.search.is_none());
+    }
 
     #[test]
     fn saves_preserve_mixed_line_endings_and_reject_external_edits() {

@@ -166,7 +166,7 @@ closed. If a connection drops, retry the same filename. A hidden
 | `Enter` | Enter dir / open file in editor |
 | `Space` / `Insert` | Toggle selection |
 | `Ctrl+A` | Select all (toggle) |
-| `Ctrl+F` | Quick filter (or search in editor) |
+| `Ctrl+F` | Quick filter or editor regex search. Enter finds next, Up finds previous, Esc closes search |
 | `Ctrl+B` | Bookmarks panel |
 | `Alt+F1` / `Alt+F2` | Drives panel (left / right pane) |
 | `Ctrl+\` | Drives panel (active pane) |
