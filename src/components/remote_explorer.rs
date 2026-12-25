@@ -16,6 +16,7 @@ use crate::util::{format_date, format_size};
 pub struct RemoteExplorer {
     pub session: Arc<Mutex<SshSession>>,
     pub current_path: String,
+    pub(crate) local_dir: std::path::PathBuf,
     pub entries: Vec<RemoteEntry>,
     pub filtered: Vec<usize>,
     pub cursor: usize,
@@ -37,6 +38,7 @@ impl RemoteExplorer {
         let mut explorer = Self {
             session,
             current_path: initial_path,
+            local_dir: std::env::home_dir().unwrap_or_else(|| ".".into()),
             entries,
             filtered: Vec::new(),
             cursor: 0,

@@ -84,21 +84,19 @@ impl SessionConfig {
         let named_exists = named_path.as_ref().is_some_and(|p| p.exists());
         let legacy_exists = legacy_path.as_ref().is_some_and(|p| p.exists());
 
-        let (mut config, needs_save): (Self, bool) = if !named_exists && legacy_exists {
+        let needs_save = !named_exists && legacy_exists;
+        let loaded = if needs_save {
             log::warn!("migrating session config from default-config.toml to cpt.toml");
-            (
-                config_path(None)
-                    .and_then(confy::load_path)
-                    .unwrap_or_default(),
-                true,
-            )
+            config_path(None).and_then(confy::load_path)
         } else {
-            (
-                config_path(Some("cpt"))
-                    .and_then(confy::load_path)
-                    .unwrap_or_default(),
-                false,
-            )
+            config_path(Some("cpt")).and_then(confy::load_path)
+        };
+        let mut config: Self = match loaded {
+            Ok(config) => config,
+            Err(e) => {
+                log::warn!("Cannot read session configuration: {e}");
+                return Self::default();
+            }
         };
 
         config.left_dir = strip_unc_prefix(config.left_dir);
@@ -112,8 +110,36 @@ impl SessionConfig {
     }
 
     pub fn save(&self) {
-        if let Err(e) = config_path(Some("cpt")).and_then(|p| confy::store_path(p, self)) {
+        // Recheck on save as the file may have been edited during this session.
+        let Ok(path) = config_path(Some("cpt")) else {
+            return;
+        };
+        match path.try_exists() {
+            Ok(true) if confy::load_path::<Self>(&path).is_err() => {
+                log::warn!("Leaving unreadable session configuration unchanged");
+                return;
+            }
+            Err(e) => {
+                log::warn!("Cannot inspect session configuration: {e}");
+                return;
+            }
+            _ => {}
+        }
+
+        if let Err(e) = confy::store_path(path, self) {
             log::warn!("failed to save session config: {}", e);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bad_session_is_never_replaced_by_defaults() {
+        let path = config_path(Some("cpt")).unwrap();
+        std::fs::write(&path, "invalid [").unwrap();
+        SessionConfig::load().save();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "invalid [");
     }
 }

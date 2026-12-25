@@ -60,13 +60,6 @@ pub fn parse_ssh_command(cmd: &str) -> Option<(String, String, String)> {
     Some((user, host, path))
 }
 
-pub(super) fn dirs_next_home() -> Option<PathBuf> {
-    std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .ok()
-        .map(PathBuf::from)
-}
-
 struct ConnectionReply {
     id: u64,
     side: PaneSide,
@@ -375,7 +368,10 @@ impl App {
                     let key = remote.host_label.trim_end_matches(':').to_string();
                     self.ssh_sessions.remove(&key);
                 }
-                let fallback = dirs_next_home().unwrap_or_else(|| PathBuf::from("/"));
+                let Some(remote) = self.dual_pane.active_remote() else {
+                    return true;
+                };
+                let fallback = remote.local_dir.clone();
                 match self.dual_pane.active {
                     PaneSide::Left => {
                         self.dual_pane.left = PaneContent::Explorer(Explorer::new(fallback))
@@ -396,7 +392,10 @@ impl App {
                     };
                     self.ssh_sessions.insert(key, entry);
                 }
-                let fallback = dirs_next_home().unwrap_or_else(|| PathBuf::from("/"));
+                let Some(remote) = self.dual_pane.active_remote() else {
+                    return true;
+                };
+                let fallback = remote.local_dir.clone();
                 match self.dual_pane.active {
                     PaneSide::Left => {
                         self.dual_pane.left = PaneContent::Explorer(Explorer::new(fallback))
@@ -512,7 +511,7 @@ impl App {
                 // Remove from background map if it was there (now it's the active pane)
                 let key = format!("{}@{}:{}", user, host, port);
                 self.ssh_sessions.remove(&key);
-                let remote = RemoteExplorer::new(session, initial_path, entries, host_label);
+                let mut remote = RemoteExplorer::new(session, initial_path, entries, host_label);
                 let pane = match side {
                     PaneSide::Left => &mut self.dual_pane.left,
                     PaneSide::Right => &mut self.dual_pane.right,
@@ -522,6 +521,7 @@ impl App {
                         "Connection cancelled: the destination pane is editing a file",
                     ));
                 } else {
+                    remote.local_dir = pane.current_dir();
                     *pane = PaneContent::Remote(remote);
                 }
                 true

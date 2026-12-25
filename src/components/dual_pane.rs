@@ -29,12 +29,12 @@ impl PaneContent {
         }
     }
 
-    /// Return the "current directory" for this pane regardless of its type.
+    /// Local working directory to restore when leaving the pane.
     pub fn current_dir(&self) -> PathBuf {
         match self {
             PaneContent::Explorer(e) => e.current_dir.clone(),
             PaneContent::Editor(e) => e.origin_dir.clone(),
-            PaneContent::Remote(r) => PathBuf::from(&r.current_path),
+            PaneContent::Remote(r) => r.local_dir.clone(),
         }
     }
 }
