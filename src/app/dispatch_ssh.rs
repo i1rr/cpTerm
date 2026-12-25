@@ -448,7 +448,7 @@ impl App {
                     PaneSide::Right => &mut self.dual_pane.right,
                 };
                 if matches!(pane, PaneContent::Editor(_)) {
-                    self.dialog = Some(Dialog::error(
+                    self.notify(Dialog::error(
                         "Connection cancelled: the destination pane is editing a file",
                     ));
                 } else {
@@ -462,7 +462,7 @@ impl App {
                 if let InputMode::SshConnect(ref mut state) = self.input_mode {
                     state.connecting = false;
                 }
-                self.dialog = Some(Dialog::error(format!("SSH connection failed: {}", msg)));
+                self.notify(Dialog::error(format!("SSH connection failed: {}", msg)));
                 true
             }
             Action::SshPasswordRequired {
@@ -509,7 +509,7 @@ impl App {
                 if let Some(remote) = self.remote_for_session(&session) {
                     remote.loading = false;
                 }
-                self.dialog = Some(Dialog::error(format!("Remote listing failed: {}", msg)));
+                self.notify(Dialog::error(format!("Remote listing failed: {}", msg)));
                 true
             }
             Action::RemoteViewFile => {
@@ -547,12 +547,12 @@ impl App {
                     .active_remote()
                     .is_some_and(|r| Arc::ptr_eq(&r.session, &session))
                 {
-                    self.dialog = Some(Dialog::info(text));
+                    self.notify(Dialog::info(text));
                 }
                 true
             }
             Action::RemoteOpFinished { session, result } => {
-                self.dialog = Some(match result {
+                self.notify(match result {
                     Ok(msg) => Dialog::info(msg),
                     Err(msg) => Dialog::error(msg),
                 });

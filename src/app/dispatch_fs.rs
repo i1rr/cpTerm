@@ -433,15 +433,18 @@ impl App {
                         let dest = self.dual_pane.inactive_dir();
                         let session = remote.session.clone();
                         let count = paths.len();
-                        self.pending_op = Some(PendingOp::RemoteDownload {
+                        let op = PendingOp::RemoteDownload {
                             paths,
                             session,
                             dest: dest.clone(),
-                        });
-                        self.dialog = Some(Dialog::confirm(
-                            "Download",
-                            format!("Download {} file(s) to {}?", count, dest.display()),
-                        ));
+                        };
+                        self.dialog = Some(
+                            Dialog::confirm(
+                                "Download",
+                                format!("Download {} file(s) to {}?", count, dest.display()),
+                            )
+                            .with_operation(op),
+                        );
                     }
                 } else if !active_is_remote && inactive_is_remote {
                     // Upload from local to remote
@@ -457,15 +460,18 @@ impl App {
                         let remote_dest = remote.current_path.clone();
                         let session = remote.session.clone();
                         let count = sources.len();
-                        self.pending_op = Some(PendingOp::RemoteUpload {
+                        let op = PendingOp::RemoteUpload {
                             paths: sources,
                             session,
                             remote_dest: remote_dest.clone(),
-                        });
-                        self.dialog = Some(Dialog::confirm(
-                            "Upload",
-                            format!("Upload {} item(s) to {}?", count, remote_dest),
-                        ));
+                        };
+                        self.dialog = Some(
+                            Dialog::confirm(
+                                "Upload",
+                                format!("Upload {} item(s) to {}?", count, remote_dest),
+                            )
+                            .with_operation(op),
+                        );
                     }
                 } else {
                     // Both local
@@ -479,23 +485,29 @@ impl App {
                     let conflict_count =
                         pairs.iter().filter(|(_, t)| conflicts.contains(t)).count();
                     let count = pairs.len();
-                    self.pending_op = Some(PendingOp::Copy { pairs, conflicts });
+                    let op = PendingOp::Copy { pairs, conflicts };
                     if conflict_count == 0 {
-                        self.dialog = Some(Dialog::confirm(
-                            "Copy",
-                            format!("Copy {} item(s) to {}?", count, dest.display()),
-                        ));
+                        self.dialog = Some(
+                            Dialog::confirm(
+                                "Copy",
+                                format!("Copy {} item(s) to {}?", count, dest.display()),
+                            )
+                            .with_operation(op),
+                        );
                     } else {
-                        self.dialog = Some(Dialog::conflict(
-                            "Copy",
-                            format!(
-                                "{} of {} item(s) already exist in {}\n\n\
+                        self.dialog = Some(
+                            Dialog::conflict(
+                                "Copy",
+                                format!(
+                                    "{} of {} item(s) already exist in {}\n\n\
                                  (O)verwrite  (R)ename  Esc: Cancel",
-                                conflict_count,
-                                count,
-                                dest.display()
-                            ),
-                        ));
+                                    conflict_count,
+                                    count,
+                                    dest.display()
+                                ),
+                            )
+                            .with_operation(op),
+                        );
                     }
                 }
                 true
@@ -525,23 +537,29 @@ impl App {
                     let count = pairs.len();
                     let conflict_count =
                         pairs.iter().filter(|(_, p)| conflicts.contains(p)).count();
-                    self.pending_op = Some(PendingOp::Move { pairs, conflicts });
+                    let op = PendingOp::Move { pairs, conflicts };
                     if conflict_count == 0 {
-                        self.dialog = Some(Dialog::confirm(
-                            "Move",
-                            format!("Move {} item(s) to {}?", count, dest.display()),
-                        ));
+                        self.dialog = Some(
+                            Dialog::confirm(
+                                "Move",
+                                format!("Move {} item(s) to {}?", count, dest.display()),
+                            )
+                            .with_operation(op),
+                        );
                     } else {
-                        self.dialog = Some(Dialog::conflict(
-                            "Move",
-                            format!(
-                                "{} of {} item(s) already exist in {}\n\n\
+                        self.dialog = Some(
+                            Dialog::conflict(
+                                "Move",
+                                format!(
+                                    "{} of {} item(s) already exist in {}\n\n\
                                  (O)verwrite  (R)ename  Esc: Cancel",
-                                conflict_count,
-                                count,
-                                dest.display()
-                            ),
-                        ));
+                                    conflict_count,
+                                    count,
+                                    dest.display()
+                                ),
+                            )
+                            .with_operation(op),
+                        );
                     }
                 }
                 true
@@ -558,22 +576,25 @@ impl App {
                         .collect();
                     let count = entries.len();
                     let session = remote.session.clone();
-                    self.pending_op = Some(PendingOp::RemoteDelete { entries, session });
-                    self.dialog = Some(Dialog::confirm(
-                        "Remote Delete",
-                        format!("Delete {} remote item(s)?", count),
-                    ));
+                    let op = PendingOp::RemoteDelete { entries, session };
+                    self.dialog = Some(
+                        Dialog::confirm(
+                            "Remote Delete",
+                            format!("Delete {} remote item(s)?", count),
+                        )
+                        .with_operation(op),
+                    );
                 } else {
                     let sources = self.get_operation_sources();
                     if sources.is_empty() {
                         return true;
                     }
                     let count = sources.len();
-                    self.pending_op = Some(PendingOp::Delete(sources));
-                    self.dialog = Some(Dialog::confirm(
-                        "Delete",
-                        format!("Delete {} item(s)?", count),
-                    ));
+                    let op = PendingOp::Delete(sources);
+                    self.dialog = Some(
+                        Dialog::confirm("Delete", format!("Delete {} item(s)?", count))
+                            .with_operation(op),
+                    );
                 }
                 true
             }
@@ -584,7 +605,7 @@ impl App {
     fn dispatch_file_result(&mut self, action: Action) -> bool {
         match action {
             Action::ConflictOverwrite => {
-                if let Some(op) = self.pending_op.take() {
+                if let Some(op) = self.dialog.take().and_then(|d| d.operation) {
                     if let PendingOp::Copy { pairs, conflicts } = op {
                         self.copy_files(pairs, conflicts);
                     } else {
@@ -595,7 +616,7 @@ impl App {
                 true
             }
             Action::ConflictRename => {
-                if let Some(op) = self.pending_op.take() {
+                if let Some(op) = self.dialog.take().and_then(|d| d.operation) {
                     let op = match op {
                         PendingOp::Copy { mut pairs, .. } => {
                             ops::rename_conflicts(&mut pairs);
@@ -727,13 +748,13 @@ impl App {
                 if let Some(op) = self.file_operations.remove(&id) {
                     self.dual_pane.mark_new_files(&op.new_files);
                 }
-                self.dialog = Some(Dialog::info(msg));
+                self.notify(Dialog::info(msg));
                 true
             }
             Action::OperationError(id, msg) => {
                 self.file_operations.remove(&id);
                 self.dual_pane.refresh_both();
-                self.dialog = Some(Dialog::error(msg));
+                self.notify(Dialog::error(msg));
                 true
             }
             Action::CopyFileProgress { id, current } => {
@@ -751,21 +772,21 @@ impl App {
             }
             Action::DownloadFinished(result) => {
                 self.dual_pane.refresh_both();
-                self.dialog = Some(match result {
+                self.notify(match result {
                     Ok(msg) => Dialog::info(msg),
                     Err(msg) => Dialog::error(msg),
                 });
                 true
             }
             Action::RemoteDownload => {
-                if let Some(op) = self.pending_op.take() {
+                if let Some(op) = self.dialog.take().and_then(|d| d.operation) {
                     self.execute_op(op);
                 }
                 self.dialog = None;
                 true
             }
             Action::RemoteUpload => {
-                if let Some(op) = self.pending_op.take() {
+                if let Some(op) = self.dialog.take().and_then(|d| d.operation) {
                     self.execute_op(op);
                 }
                 self.dialog = None;

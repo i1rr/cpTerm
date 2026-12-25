@@ -15,13 +15,18 @@ pub enum DialogKind {
     Info(String),
 }
 
-#[derive(Debug, Clone)]
 pub struct Dialog {
     pub kind: DialogKind,
     pub scroll: u16,
+    pub(crate) operation: Option<crate::app::PendingOp>,
 }
 
 impl Dialog {
+    pub(crate) fn with_operation(mut self, operation: crate::app::PendingOp) -> Self {
+        self.operation = Some(operation);
+        self
+    }
+
     pub fn confirm(title: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             kind: DialogKind::Confirm {
@@ -29,6 +34,7 @@ impl Dialog {
                 message: message.into(),
             },
             scroll: 0,
+            operation: None,
         }
     }
 
@@ -39,6 +45,7 @@ impl Dialog {
                 message: message.into(),
             },
             scroll: 0,
+            operation: None,
         }
     }
 
@@ -49,6 +56,7 @@ impl Dialog {
                 message: message.into(),
             },
             scroll: 0,
+            operation: None,
         }
     }
 
@@ -56,6 +64,7 @@ impl Dialog {
         Self {
             kind: DialogKind::Error(message.into()),
             scroll: 0,
+            operation: None,
         }
     }
 
@@ -63,6 +72,7 @@ impl Dialog {
         Self {
             kind: DialogKind::Info(message.into()),
             scroll: 0,
+            operation: None,
         }
     }
 

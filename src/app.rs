@@ -18,7 +18,7 @@ use crate::theme::Theme;
 use crate::tui;
 
 mod types;
-use types::PendingOp;
+pub(crate) use types::PendingOp;
 pub use types::*;
 
 mod dispatch;
@@ -59,7 +59,7 @@ pub struct App {
     action_rx: mpsc::UnboundedReceiver<Action>,
     task_tx: mpsc::Sender<Action>,
     task_rx: mpsc::Receiver<Action>,
-    pending_op: Option<PendingOp>,
+    notices: std::collections::VecDeque<Dialog>,
     file_operations: BTreeMap<u64, FileProgress>,
     /// Snapshot of files before archive extraction, for diffing after.
     pre_extract_snapshot: Option<(PathBuf, std::collections::HashSet<PathBuf>)>,
@@ -108,7 +108,7 @@ impl App {
             action_rx,
             task_tx,
             task_rx,
-            pending_op: None,
+            notices: Default::default(),
             file_operations: BTreeMap::new(),
             pre_extract_snapshot: None,
             connecting_to: None,
@@ -223,7 +223,7 @@ mod tests {
             action_rx,
             task_tx,
             task_rx,
-            pending_op: None,
+            notices: Default::default(),
             file_operations: BTreeMap::new(),
             pre_extract_snapshot: None,
             connecting_to: None,
@@ -273,7 +273,12 @@ mod tests {
         app.dispatch(Action::FilterConfirm);
         app.dispatch(Action::MoveDown);
         app.dispatch(Action::DeleteSelected);
-        assert!(app.pending_op.is_none());
+        assert!(
+            app.dialog
+                .as_ref()
+                .and_then(|d| d.operation.as_ref())
+                .is_none()
+        );
         app.dispatch(Action::DismissDialog);
         app.dispatch(Action::SelectAll);
         for action in [
@@ -294,6 +299,39 @@ mod tests {
         app.dispatch(Action::StartFilter);
         assert_eq!(app.dual_pane.active_explorer().unwrap().filtered.len(), 2);
         assert_eq!(app.get_operation_sources().len(), 2);
+    }
+
+    #[test]
+    fn worker_notices_wait_for_the_original_decision() {
+        use crate::components::dialog::DialogKind;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("keep");
+        std::fs::write(&path, "keep").unwrap();
+        let mut app = make_app();
+        app.dual_pane = DualPane::new(dir.path().into(), dir.path().into(), PaneSide::Left);
+        app.dispatch(Action::MoveDown);
+        app.dispatch(Action::DeleteSelected);
+        app.dispatch(Action::OperationComplete(9, "finished".into()));
+        app.dispatch(Action::Error("later".into()));
+        assert!(
+            matches!(&app.dialog.as_ref().unwrap().operation, Some(PendingOp::Delete(paths)) if paths == std::slice::from_ref(&path))
+        );
+        app.dispatch(Action::DismissDialog);
+        assert!(matches!(&app.dialog.as_ref().unwrap().kind, DialogKind::Info(s) if s=="finished"));
+        app.dispatch(Action::DismissDialog);
+        assert!(matches!(&app.dialog.as_ref().unwrap().kind, DialogKind::Error(s) if s=="later"));
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn bookmark_panel_cannot_swallow_connection_failure() {
+        let mut app = make_app();
+        app.connecting_to = Some("host".into());
+        app.dispatch(Action::OpenBookmarks);
+        app.dispatch(Action::SshConnectionFailed("offline".into()));
+        assert!(app.connecting_to.is_none());
+        assert!(app.dialog.is_some());
+        assert!(app.bookmark_panel.is_some());
     }
 
     fn key(code: KeyCode) -> KeyEvent {
@@ -438,7 +476,12 @@ mod tests {
         app.dual_pane = DualPane::new(source.path().into(), dest.path().into(), PaneSide::Left);
         app.dual_pane.active_explorer_mut().unwrap().cursor = 1;
         app.dispatch(Action::CopySelected);
-        assert!(app.pending_op.is_some());
+        assert!(
+            app.dialog
+                .as_ref()
+                .and_then(|d| d.operation.as_ref())
+                .is_some()
+        );
         let target = dest.path().join("report");
         std::fs::write(&target, "arrived later").unwrap();
         app.dispatch(Action::ConfirmDialog);
@@ -497,7 +540,7 @@ mod tests {
         app.dual_pane.active_explorer_mut().unwrap().cursor = 1;
         app.dispatch(Action::CopySelected);
         assert!(matches!(
-            app.pending_op,
+            app.dialog.as_ref().and_then(|d| d.operation.as_ref()),
             Some(PendingOp::RemoteUpload { .. })
         ));
         app.dispatch(Action::ConfirmDialog);

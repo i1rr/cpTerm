@@ -9,11 +9,26 @@ use super::{App, ContextMenuItem, ContextMenuState, InputMode, PendingOp};
 
 impl App {
     pub(super) fn dispatch(&mut self, action: Action) {
+        self.route(action);
+        if self.dialog.is_none() {
+            self.dialog = self.notices.pop_front();
+        }
+    }
+
+    pub(super) fn notify(&mut self, dialog: Dialog) {
+        if self.dialog.is_some() {
+            self.notices.push_back(dialog);
+        } else {
+            self.dialog = Some(dialog);
+        }
+    }
+
+    fn route(&mut self, action: Action) {
         // Task stream actions are processed regardless of any modal state so that
         // background output keeps flowing while theme editor or dialogs are open.
-        if let Action::TaskLine(ref line) = action {
+        if let Action::TaskLine(line) = action {
             if let Some(ref mut task) = self.task {
-                task.push_line(line.clone());
+                task.push_line(line);
             }
             return;
         }
@@ -56,7 +71,7 @@ impl App {
                 task.push_line(format!("error: {}", msg));
                 task.finish(-1);
             } else {
-                self.dialog = Some(Dialog::error(msg));
+                self.notify(Dialog::error(msg));
             }
             return;
         }
@@ -64,6 +79,11 @@ impl App {
         if matches!(
             &action,
             Action::RemoteOpFinished { .. }
+                | Action::SshConnected { .. }
+                | Action::SshConnectionFailed(..)
+                | Action::SshPasswordRequired { .. }
+                | Action::SshSessionExpired { .. }
+                | Action::RemoteViewReady { .. }
                 | Action::RemoteListing { .. }
                 | Action::RemoteListingFailed(..)
         ) {
@@ -79,6 +99,10 @@ impl App {
                 | Action::DownloadFinished(_)
         ) {
             self.dispatch_fs(action);
+            return;
+        }
+        if let Action::Error(msg) = action {
+            self.notify(Dialog::error(msg));
             return;
         }
         if self.bookmark_panel.is_some() {
@@ -117,7 +141,9 @@ impl App {
         }
 
         // Context menu navigation - must absorb Tick/Noop/Resize to stay open
-        if let InputMode::ContextMenu(ref mut state) = self.input_mode {
+        if self.dialog.is_none()
+            && let InputMode::ContextMenu(ref mut state) = self.input_mode
+        {
             match action {
                 Action::Tick | Action::Noop | Action::Resize(_, _) => {
                     return;
@@ -198,7 +224,6 @@ impl App {
                 self.theme_editor = Some(ThemeEditor::new());
             }
             Action::DismissDialog => {
-                self.pending_op = None;
                 self.dialog = None;
             }
             Action::DialogScrollUp => {
@@ -212,7 +237,7 @@ impl App {
                 }
             }
             Action::ConfirmDialog => {
-                if let Some(op) = self.pending_op.take() {
+                if let Some(op) = self.dialog.take().and_then(|d| d.operation) {
                     match op {
                         PendingOp::CloseEditor => {
                             // Save then close
@@ -314,11 +339,11 @@ impl App {
                     .map(|e| e.modified)
                     .unwrap_or(false);
                 if modified {
-                    self.pending_op = Some(PendingOp::CloseEditor);
-                    self.dialog = Some(Dialog::close_editor_confirm(
-                        "Close editor",
-                        "File has unsaved changes.",
-                    ));
+                    let op = PendingOp::CloseEditor;
+                    self.dialog = Some(
+                        Dialog::close_editor_confirm("Close editor", "File has unsaved changes.")
+                            .with_operation(op),
+                    );
                 } else {
                     self.dual_pane.close_editor_in_active();
                 }
@@ -345,8 +370,10 @@ impl App {
                 }
             }
             Action::DiscardAndCloseEditor => {
-                if matches!(self.pending_op, Some(PendingOp::CloseEditor)) {
-                    self.pending_op = None;
+                if matches!(
+                    self.dialog.as_ref().and_then(|d| d.operation.as_ref()),
+                    Some(PendingOp::CloseEditor)
+                ) {
                     self.dialog = None;
                     self.dual_pane.close_editor_in_active();
                 }
