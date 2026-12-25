@@ -117,7 +117,7 @@ pub fn draw_command_bar(
             Span::styled("_", filter_style),
             Span::raw("  (Enter to confirm, Esc to cancel)"),
         ]),
-        InputMode::Rename(text) => Line::from(vec![
+        InputMode::Rename { text, .. } => Line::from(vec![
             Span::styled("Rename: ", input_style),
             Span::raw(text.as_str()),
             Span::styled("_", input_style),

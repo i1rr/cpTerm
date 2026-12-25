@@ -232,6 +232,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn rename_keeps_its_source_across_background_refreshes() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["bravo", "charlie"] {
+            std::fs::write(dir.path().join(name), name).unwrap();
+        }
+        let mut app = make_app();
+        app.dual_pane = DualPane::new(dir.path().into(), dir.path().into(), PaneSide::Left);
+        app.dispatch(Action::MoveDown);
+        app.dispatch(Action::Rename);
+        app.dispatch(Action::InputChar('2'));
+        std::fs::write(dir.path().join("alpha"), "alpha").unwrap();
+        app.dispatch(Action::TaskComplete(0));
+        app.dispatch(Action::InputConfirm);
+        assert_eq!(std::fs::read(dir.path().join("bravo2")).unwrap(), b"bravo");
+        assert_eq!(std::fs::read(dir.path().join("alpha")).unwrap(), b"alpha");
+
+        app.dispatch(Action::Rename);
+        app.dispatch(Action::InputChar('3'));
+        app.dispatch(Action::SwitchPane);
+        app.dispatch(Action::InputConfirm);
+        assert!(app.dialog.is_some());
+        assert!(!dir.path().join("alpha3").exists());
+    }
+
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
     }

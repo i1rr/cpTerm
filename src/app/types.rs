@@ -74,10 +74,24 @@ impl SshConnectState {
 }
 
 #[derive(Debug, Clone)]
+pub enum RenameSource {
+    Local(PathBuf),
+    Remote {
+        session: Arc<tokio::sync::Mutex<crate::ssh::SshSession>>,
+        directory: String,
+        path: String,
+    },
+}
+
+#[derive(Debug, Clone)]
 pub enum InputMode {
     Normal,
     Filter(String),
-    Rename(String),
+    Rename {
+        side: crate::config::PaneSide,
+        source: RenameSource,
+        text: String,
+    },
     MkDir(String),
     CreateFile(String),
     CreateTypeChoice,

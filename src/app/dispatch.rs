@@ -405,7 +405,7 @@ impl App {
                 }
             }
             Action::InputChar(ch) => match self.input_mode {
-                InputMode::Rename(ref mut text)
+                InputMode::Rename { ref mut text, .. }
                 | InputMode::MkDir(ref mut text)
                 | InputMode::CreateFile(ref mut text)
                 | InputMode::Command(ref mut text)
@@ -418,7 +418,7 @@ impl App {
                 _ => {}
             },
             Action::InputBackspace => match self.input_mode {
-                InputMode::Rename(ref mut text)
+                InputMode::Rename { ref mut text, .. }
                 | InputMode::MkDir(ref mut text)
                 | InputMode::CreateFile(ref mut text)
                 | InputMode::Command(ref mut text)
@@ -432,8 +432,13 @@ impl App {
             },
             Action::InputConfirm => {
                 match self.input_mode.clone() {
-                    InputMode::Rename(new_name) => {
-                        self.do_rename(&new_name);
+                    InputMode::Rename { side, source, text } => {
+                        if self.dual_pane.active == side {
+                            self.do_rename(source, &text);
+                        } else {
+                            self.dialog =
+                                Some(Dialog::error("Rename cancelled because the pane changed"));
+                        }
                         self.input_mode = InputMode::Normal;
                     }
                     InputMode::MkDir(name) => {

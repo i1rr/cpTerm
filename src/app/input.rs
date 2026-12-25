@@ -116,7 +116,7 @@ impl App {
                     _ => Action::Noop,
                 };
             }
-            InputMode::Rename(_) | InputMode::MkDir(_) | InputMode::CreateFile(_) => {
+            InputMode::Rename { .. } | InputMode::MkDir(_) | InputMode::CreateFile(_) => {
                 return match key.code {
                     KeyCode::Char(c) => Action::InputChar(c),
                     KeyCode::Backspace => Action::InputBackspace,

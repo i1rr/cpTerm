@@ -4,7 +4,7 @@ use crate::action::Action;
 use crate::components::dialog::Dialog;
 use crate::fs::ops;
 
-use super::{App, InputMode, PendingOp};
+use super::{App, InputMode, PendingOp, RenameSource};
 
 impl App {
     fn start_file_operation(
@@ -163,64 +163,72 @@ impl App {
         sources
     }
 
-    pub(super) fn do_rename(&mut self, new_name: &str) {
+    pub(super) fn do_rename(&mut self, source: RenameSource, new_name: &str) {
         if !crate::util::valid_filename(new_name) {
             self.dialog = Some(Dialog::error("Enter a single valid filename"));
             return;
         }
-        // Handle remote rename
-        if let Some(remote) = self.dual_pane.active_remote()
-            && let Some(entry) = remote.current_entry()
-        {
-            let old_remote_path = entry.remote_path.clone();
-            let parent_path = remote.current_path.clone();
-            let session = remote.session.clone();
-            let new_name_owned = new_name.to_string();
-            let new_remote_path = if parent_path.ends_with('/') {
-                format!("{}{}", parent_path, new_name_owned)
-            } else {
-                format!("{}/{}", parent_path, new_name_owned)
-            };
-            let tx = self.action_tx.clone();
-            tokio::spawn(async move {
-                let sess = session.lock().await;
-                let result = sess
-                    .rename(&old_remote_path, &new_remote_path)
-                    .await
-                    .map(|()| format!("Renamed to {new_name_owned}"))
-                    .map_err(|e| format!("Rename failed: {e}"));
-                let _ = tx.send(Action::RemoteOpFinished {
-                    session: session.clone(),
-                    result,
+        let stale =
+            || Dialog::error("Rename cancelled because the original directory or session changed");
+        let old_path = match source {
+            RenameSource::Local(path) => path,
+            RenameSource::Remote {
+                session,
+                directory: parent_path,
+                path: old_remote_path,
+            } => {
+                if !self.dual_pane.active_remote().is_some_and(|r| {
+                    std::sync::Arc::ptr_eq(&r.session, &session) && r.current_path == parent_path
+                }) {
+                    self.dialog = Some(stale());
+                    return;
+                }
+                let new_name_owned = new_name.to_string();
+                let new_remote_path = if parent_path.ends_with('/') {
+                    format!("{}{}", parent_path, new_name_owned)
+                } else {
+                    format!("{}/{}", parent_path, new_name_owned)
+                };
+                let tx = self.action_tx.clone();
+                tokio::spawn(async move {
+                    let sess = session.lock().await;
+                    let result = sess
+                        .rename(&old_remote_path, &new_remote_path)
+                        .await
+                        .map(|()| format!("Renamed to {new_name_owned}"))
+                        .map_err(|e| format!("Rename failed: {e}"));
+                    let _ = tx.send(Action::RemoteOpFinished {
+                        session: session.clone(),
+                        result,
+                    });
                 });
-            });
+                return;
+            }
+        };
+        let Some(parent) = old_path.parent() else {
             return;
-        }
-
-        // Local rename
-        let old_path = self
+        };
+        if !self
             .dual_pane
             .active_explorer()
-            .and_then(|e| e.current_entry())
-            .map(|entry| entry.path.clone());
-        if let Some(old_path) = old_path {
-            let Some(parent) = old_path.parent() else {
-                return;
-            };
-            let new_path = parent.join(new_name);
-            if new_path == old_path {
-                return;
-            }
-            if new_path.symlink_metadata().is_ok() {
-                self.dialog = Some(Dialog::error("Rename destination already exists"));
-                return;
-            }
-            if let Err(e) = std::fs::rename(&old_path, &new_path) {
-                self.dialog = Some(Dialog::error(format!("Rename failed: {}", e)));
-            }
-            if let Some(e) = self.dual_pane.active_explorer_mut() {
-                e.refresh();
-            }
+            .is_some_and(|e| e.current_dir == parent)
+        {
+            self.dialog = Some(stale());
+            return;
+        }
+        let new_path = parent.join(new_name);
+        if new_path == old_path {
+            return;
+        }
+        if new_path.symlink_metadata().is_ok() {
+            self.dialog = Some(Dialog::error("Rename destination already exists"));
+            return;
+        }
+        if let Err(e) = std::fs::rename(&old_path, &new_path) {
+            self.dialog = Some(Dialog::error(format!("Rename failed: {}", e)));
+        }
+        if let Some(e) = self.dual_pane.active_explorer_mut() {
+            e.refresh();
         }
     }
 
@@ -576,18 +584,29 @@ impl App {
                 true
             }
             Action::Rename => {
-                if let Some(entry) = self
-                    .dual_pane
-                    .active_remote()
-                    .and_then(|r| r.current_entry())
+                let side = self.dual_pane.active;
+                if let Some(remote) = self.dual_pane.active_remote()
+                    && let Some(entry) = remote.current_entry()
                 {
-                    self.input_mode = InputMode::Rename(entry.name.clone());
+                    self.input_mode = InputMode::Rename {
+                        side,
+                        text: entry.name.clone(),
+                        source: RenameSource::Remote {
+                            session: remote.session.clone(),
+                            directory: remote.current_path.clone(),
+                            path: entry.remote_path.clone(),
+                        },
+                    };
                 } else if let Some(entry) = self
                     .dual_pane
                     .active_explorer()
                     .and_then(|e| e.current_entry())
                 {
-                    self.input_mode = InputMode::Rename(entry.name.clone());
+                    self.input_mode = InputMode::Rename {
+                        side,
+                        text: entry.name.clone(),
+                        source: RenameSource::Local(entry.path.clone()),
+                    };
                 }
                 true
             }
