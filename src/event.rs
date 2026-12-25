@@ -12,14 +12,14 @@ pub enum Event {
 }
 
 pub struct EventHandler {
-    rx: mpsc::UnboundedReceiver<Event>,
+    rx: mpsc::Receiver<Event>,
     cancel: CancellationToken,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
 impl EventHandler {
     pub fn new(tick_rate: Duration) -> Self {
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(64);
         let cancel = CancellationToken::new();
         let token = cancel.clone();
 
@@ -39,13 +39,13 @@ impl EventHandler {
                     match event::read() {
                         Ok(CrosstermEvent::Key(key))
                             if key.kind == KeyEventKind::Press
-                                && tx.send(Event::Key(key)).is_err() =>
+                                && tx.blocking_send(Event::Key(key)).is_err() =>
                         {
                             break;
                         }
                         Ok(CrosstermEvent::Key(_)) => {}
                         Ok(CrosstermEvent::Resize(w, h)) => {
-                            let _ = tx.send(Event::Resize(w, h));
+                            let _ = tx.blocking_send(Event::Resize(w, h));
                         }
                         Err(e) => {
                             log::warn!("event read error: {}", e);
@@ -53,9 +53,8 @@ impl EventHandler {
                         }
                         _ => {}
                     }
-                } else {
-                    let _ = tx.send(Event::Tick);
                 }
+                // Timeouts only let the worker observe cancellation. No idle frame.
             }
         });
 
@@ -72,6 +71,7 @@ impl EventHandler {
 
     pub fn stop(&mut self) {
         self.cancel.cancel();
+        self.rx.close(); // Wake a sender blocked on a full keyboard queue before joining.
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -81,5 +81,25 @@ impl EventHandler {
 impl Drop for EventHandler {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stopping_a_full_input_queue_releases_the_sender() {
+        let (tx, rx) = mpsc::channel(1);
+        tx.try_send(Event::Resize(1, 1)).unwrap();
+        let worker = std::thread::spawn(move || {
+            assert!(tx.blocking_send(Event::Resize(2, 2)).is_err());
+        });
+        let mut handler = EventHandler {
+            rx,
+            cancel: CancellationToken::new(),
+            worker: Some(worker),
+        };
+        handler.stop();
+        handler.stop();
     }
 }

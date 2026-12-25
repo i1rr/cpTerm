@@ -121,27 +121,32 @@ impl App {
         let (mut terminal, _restore) = tui::init()?;
         let mut events = EventHandler::new(std::time::Duration::from_millis(250));
 
+        let mut batch = Vec::with_capacity(32);
+        let mut actions = Vec::with_capacity(32);
+        terminal.draw(|frame| self.draw(frame))?;
         loop {
-            terminal.draw(|frame| self.draw(frame))?;
-
             tokio::select! {
                 event = events.next() => {
-                    if let Some(event) = event {
-                        let action = self.map_event(event);
-                        self.dispatch(action);
-                    } else {
+                    let Some(event) = event else {
                         return Err(std::io::Error::other("Terminal input disconnected").into());
-                    }
+                    };
+                    batch.push(self.map_event(event));
                 }
-                Some(action) = self.task_rx.recv() => self.dispatch(action),
-                action = self.action_rx.recv() => {
-                    if let Some(action) = action {
-                        self.dispatch(action);
-                    }
+                _ = self.task_rx.recv_many(&mut batch,32) => {}
+                _ = self.action_rx.recv_many(&mut actions,32) => {std::mem::swap(&mut batch,&mut actions);}
+            }
+            let mut dirty = false;
+            for action in batch.drain(..) {
+                if matches!(action, Action::Tick | Action::Noop) {
+                    continue;
                 }
+                dirty |= !matches!(action, Action::TaskLine(_))
+                    || matches!(self.input_mode, InputMode::TaskOutput);
+                self.dispatch(action);
             }
 
             if let Some(path) = self.pending_view_file.take() {
+                dirty = true;
                 events.stop(); // Give the external pager exclusive access to keyboard input.
                 if let Err(e) = tui::suspend() {
                     self.dialog = Some(crate::components::dialog::Dialog::error(format!(
@@ -164,6 +169,9 @@ impl App {
             if self.should_quit {
                 events.stop();
                 break;
+            }
+            if dirty {
+                terminal.draw(|frame| self.draw(frame))?;
             }
         }
 
