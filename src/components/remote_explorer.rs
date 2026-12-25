@@ -20,6 +20,7 @@ pub struct RemoteExplorer {
     pub filtered: Vec<usize>,
     pub cursor: usize,
     pub scroll_offset: usize,
+    page_size: usize,
     pub selected: HashSet<usize>,
     pub filter_text: Option<String>,
     pub loading: bool,
@@ -40,6 +41,7 @@ impl RemoteExplorer {
             filtered: Vec::new(),
             cursor: 0,
             scroll_offset: 0,
+            page_size: 20,
             selected: HashSet::new(),
             filter_text: None,
             loading: false,
@@ -50,17 +52,11 @@ impl RemoteExplorer {
     }
 
     fn apply_filter(&mut self) {
-        self.filtered = (0..self.entries.len())
-            .filter(|&i| {
-                let entry = &self.entries[i];
-                if let Some(ref filter) = self.filter_text
-                    && !filter.is_empty()
-                {
-                    return entry.name.to_lowercase().contains(&filter.to_lowercase());
-                }
-                true
-            })
-            .collect();
+        super::selection::filter(
+            &mut self.filtered,
+            self.entries.iter().map(|e| e.name.as_str()),
+            self.filter_text.as_deref(),
+        );
     }
 
     fn clamp_cursor(&mut self) {
@@ -121,14 +117,39 @@ impl RemoteExplorer {
     }
 
     pub fn update_listing(&mut self, path: String, entries: Vec<RemoteEntry>) {
+        let same = self.current_path == path;
+        let focus = self.current_entry().map(|e| e.remote_path.clone());
+        if same {
+            let selected: HashSet<_> = self
+                .selected
+                .iter()
+                .map(|&i| self.entries[i].remote_path.as_str())
+                .collect();
+            self.selected = entries
+                .iter()
+                .enumerate()
+                .filter_map(|(i, e)| selected.contains(e.remote_path.as_str()).then_some(i))
+                .collect();
+        } else {
+            self.selected.clear();
+            self.cursor = 0;
+            self.scroll_offset = 0;
+            self.filter_text = None;
+        }
         self.current_path = path;
         self.entries = entries;
-        self.cursor = 0;
-        self.scroll_offset = 0;
-        self.selected.clear();
-        self.filter_text = None;
         self.loading = false;
         self.apply_filter();
+        if same
+            && let Some(path) = focus
+            && let Some(i) = self
+                .filtered
+                .iter()
+                .position(|&i| self.entries[i].remote_path == path)
+        {
+            self.cursor = i + 1;
+        }
+        self.clamp_cursor();
     }
 
     fn entry_index_at_cursor(&self) -> Option<usize> {
@@ -139,39 +160,15 @@ impl RemoteExplorer {
     }
 
     pub fn handle_action(&mut self, action: &Action) -> Option<Action> {
+        if super::selection::navigate(
+            action,
+            &mut self.cursor,
+            self.filtered.len(),
+            self.page_size,
+        ) {
+            return None;
+        }
         match action {
-            Action::MoveUp => {
-                if self.cursor > 0 {
-                    self.cursor -= 1;
-                }
-                None
-            }
-            Action::MoveDown => {
-                if self.cursor + 1 < self.display_len() {
-                    self.cursor += 1;
-                }
-                None
-            }
-            Action::MoveToTop => {
-                self.cursor = 0;
-                None
-            }
-            Action::MoveToBottom => {
-                let len = self.display_len();
-                if len > 0 {
-                    self.cursor = len - 1;
-                }
-                None
-            }
-            Action::PageUp => {
-                self.cursor = self.cursor.saturating_sub(20);
-                None
-            }
-            Action::PageDown => {
-                let len = self.display_len();
-                self.cursor = (self.cursor + 20).min(if len > 0 { len - 1 } else { 0 });
-                None
-            }
             Action::EnterDir => {
                 if self.cursor == 0 {
                     // ".." row - go to parent
@@ -276,6 +273,7 @@ impl RemoteExplorer {
             return;
         }
 
+        self.page_size = usize::from(area.height.saturating_sub(3)).max(1);
         let visible = super::viewport::rows(
             self.cursor,
             &mut self.scroll_offset,

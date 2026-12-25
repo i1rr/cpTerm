@@ -402,34 +402,26 @@ impl App {
             }
             Action::StartFilter => {
                 self.input_mode = InputMode::Filter(String::new());
-                if let Some(e) = self.dual_pane.active_explorer_mut() {
-                    e.handle_action(&Action::StartFilter);
-                }
+                self.dual_pane.handle_action(&Action::StartFilter);
             }
             Action::FilterInput(ch) => {
                 if let InputMode::Filter(ref mut text) = self.input_mode {
                     text.push(ch);
                 }
-                if let Some(e) = self.dual_pane.active_explorer_mut() {
-                    e.handle_action(&Action::FilterInput(ch));
-                }
+                self.dual_pane.handle_action(&Action::FilterInput(ch));
             }
             Action::FilterBackspace => {
                 if let InputMode::Filter(ref mut text) = self.input_mode {
                     text.pop();
                 }
-                if let Some(e) = self.dual_pane.active_explorer_mut() {
-                    e.handle_action(&Action::FilterBackspace);
-                }
+                self.dual_pane.handle_action(&Action::FilterBackspace);
             }
             Action::FilterConfirm => {
                 self.input_mode = InputMode::Normal;
             }
             Action::FilterCancel => {
                 self.input_mode = InputMode::Normal;
-                if let Some(e) = self.dual_pane.active_explorer_mut() {
-                    e.handle_action(&Action::FilterCancel);
-                }
+                self.dual_pane.handle_action(&Action::FilterCancel);
             }
             Action::InputChar(ch) => match self.input_mode {
                 InputMode::Rename { ref mut text, .. }

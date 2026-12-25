@@ -64,6 +64,14 @@ pub fn read_directory(dir: &Path) -> Vec<FileEntry> {
 }
 
 pub fn sort_entries(entries: &mut [FileEntry], column: SortColumn, ascending: bool) {
+    if matches!(column, SortColumn::Name) {
+        if ascending {
+            entries.sort_by_cached_key(|e| (!e.is_dir, e.name.to_lowercase()));
+        } else {
+            entries.sort_by_cached_key(|e| (!e.is_dir, std::cmp::Reverse(e.name.to_lowercase())));
+        }
+        return;
+    }
     entries.sort_by(|a, b| {
         // Dirs always first
         let dir_cmp = b.is_dir.cmp(&a.is_dir);
@@ -72,7 +80,7 @@ pub fn sort_entries(entries: &mut [FileEntry], column: SortColumn, ascending: bo
         }
 
         let cmp = match column {
-            SortColumn::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+            SortColumn::Name => unreachable!(),
             SortColumn::Size => a.size.cmp(&b.size),
             SortColumn::Date => a.modified.cmp(&b.modified),
         };

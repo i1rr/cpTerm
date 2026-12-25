@@ -18,6 +18,7 @@ pub struct Explorer {
     pub filtered: Vec<usize>,
     pub cursor: usize,
     pub scroll_offset: usize,
+    page_size: usize,
     pub selected: HashSet<usize>,
     pub filter_text: Option<String>,
     /// Paths of newly created/copied/extracted files, highlighted until focused.
@@ -32,6 +33,7 @@ impl Explorer {
             filtered: Vec::new(),
             cursor: 0,
             scroll_offset: 0,
+            page_size: 20,
             selected: HashSet::new(),
             filter_text: None,
             new_files: HashSet::new(),
@@ -42,23 +44,21 @@ impl Explorer {
 
     pub fn refresh(&mut self) {
         self.entries = read_directory(&self.current_dir);
+        if !self.new_files.is_empty() {
+            let files: HashSet<_> = self.entries.iter().map(|e| e.path.as_path()).collect();
+            self.new_files.retain(|path| files.contains(path.as_path()));
+        }
         self.selected.clear();
         self.apply_filter();
         self.clamp_cursor();
     }
 
     fn apply_filter(&mut self) {
-        self.filtered = (0..self.entries.len())
-            .filter(|&i| {
-                let entry = &self.entries[i];
-                if let Some(ref filter) = self.filter_text
-                    && !filter.is_empty()
-                {
-                    return entry.name.to_lowercase().contains(&filter.to_lowercase());
-                }
-                true
-            })
-            .collect();
+        super::selection::filter(
+            &mut self.filtered,
+            self.entries.iter().map(|e| e.name.as_str()),
+            self.filter_text.as_deref(),
+        );
     }
 
     fn clamp_cursor(&mut self) {
@@ -115,51 +115,21 @@ impl Explorer {
             return;
         }
         if let Some(&idx) = self.filtered.get(self.cursor - 1) {
-            let path = self.entries[idx].path.clone();
-            self.new_files.remove(&path);
+            self.new_files.remove(&self.entries[idx].path);
         }
     }
 
     pub fn handle_action(&mut self, action: &Action) -> Option<Action> {
+        if super::selection::navigate(
+            action,
+            &mut self.cursor,
+            self.filtered.len(),
+            self.page_size,
+        ) {
+            self.clear_new_highlight_at_cursor();
+            return None;
+        }
         match action {
-            Action::MoveUp => {
-                if self.cursor > 0 {
-                    self.cursor -= 1;
-                }
-                self.clear_new_highlight_at_cursor();
-                None
-            }
-            Action::MoveDown => {
-                if self.cursor + 1 < self.display_len() {
-                    self.cursor += 1;
-                }
-                self.clear_new_highlight_at_cursor();
-                None
-            }
-            Action::MoveToTop => {
-                self.cursor = 0;
-                self.clear_new_highlight_at_cursor();
-                None
-            }
-            Action::MoveToBottom => {
-                let len = self.display_len();
-                if len > 0 {
-                    self.cursor = len - 1;
-                }
-                self.clear_new_highlight_at_cursor();
-                None
-            }
-            Action::PageUp => {
-                self.cursor = self.cursor.saturating_sub(20);
-                self.clear_new_highlight_at_cursor();
-                None
-            }
-            Action::PageDown => {
-                let len = self.display_len();
-                self.cursor = (self.cursor + 20).min(if len > 0 { len - 1 } else { 0 });
-                self.clear_new_highlight_at_cursor();
-                None
-            }
             Action::EnterDir => {
                 if self.cursor == 0 {
                     // ".." - go to parent
@@ -293,6 +263,7 @@ impl Explorer {
             ]));
 
         // Build rows
+        self.page_size = usize::from(area.height.saturating_sub(3)).max(1);
         let visible = super::viewport::rows(
             self.cursor,
             &mut self.scroll_offset,

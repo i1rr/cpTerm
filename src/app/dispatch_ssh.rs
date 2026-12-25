@@ -245,6 +245,21 @@ impl App {
     /// Handle SSH and remote actions. Returns true if the action was consumed.
     pub(super) fn dispatch_ssh(&mut self, action: Action) -> bool {
         match action {
+            Action::Refresh => {
+                self.dual_pane.refresh_both();
+                for pane in [&self.dual_pane.left, &self.dual_pane.right] {
+                    if let PaneContent::Remote(r) = pane
+                        && !r.loading
+                    {
+                        self.request_remote_listing(
+                            r.session.clone(),
+                            r.current_path.clone(),
+                            true,
+                        );
+                    }
+                }
+                true
+            }
             Action::SshConnect => {
                 if self.dual_pane.active_remote().is_some() {
                     // Remote pane is active - background the session, return to local
