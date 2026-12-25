@@ -75,6 +75,44 @@ impl OperationEvents {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct TransferPlan {
+    pub(crate) pairs: Vec<(PathBuf, PathBuf)>,
+    pub(crate) destination: PathBuf,
+    pub(crate) conflicts: std::collections::HashSet<PathBuf>,
+    pub(crate) moves: Option<MoveConflicts>,
+    pub(crate) preview: String,
+}
+
+impl TransferPlan {
+    pub(crate) fn inspect(
+        sources: Vec<PathBuf>,
+        destination: PathBuf,
+        moving: bool,
+        preview: String,
+    ) -> Result<Self, String> {
+        let pairs = build_pairs(&sources, &destination);
+        let (conflicts, moves) = if moving {
+            (
+                HashSet::new(),
+                Some(
+                    MoveConflicts::inspect(&pairs)
+                        .map_err(|e| format!("Move preflight failed: {e}"))?,
+                ),
+            )
+        } else {
+            (copy_conflicts(&pairs), None)
+        };
+        Ok(Self {
+            pairs,
+            destination,
+            conflicts,
+            moves,
+            preview,
+        })
+    }
+}
+
 /// Build (source, target) pairs for a copy/move into dest_dir.
 pub fn build_pairs(sources: &[PathBuf], dest_dir: &Path) -> Vec<(PathBuf, PathBuf)> {
     sources

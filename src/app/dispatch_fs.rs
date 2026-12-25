@@ -393,6 +393,23 @@ impl App {
                 )));
                 return true;
             }
+            if matches!(action, Action::CopySelected | Action::MoveSelected)
+                && self.dual_pane.active_remote().is_none()
+                && self.dual_pane.inactive_remote().is_none()
+            {
+                let sources = self.get_operation_sources();
+                if sources.is_empty() {
+                    return true;
+                }
+                let dest = self.dual_pane.inactive_dir();
+                let moving = matches!(action, Action::MoveSelected);
+                self.inspect(
+                    "Checking destinations",
+                    move || ops::TransferPlan::inspect(sources, dest, moving, preview),
+                    |id, result| Action::TransferReady(id, result.flatten().map(Box::new)),
+                );
+                return true;
+            }
             self.prepare_operation(action);
             if let Some(Dialog {
                 kind:
@@ -406,6 +423,45 @@ impl App {
             return true;
         }
         self.dispatch_file_result(action)
+    }
+
+    pub(super) fn show_transfer(&mut self, plan: ops::TransferPlan) {
+        let ops::TransferPlan {
+            pairs,
+            destination,
+            conflicts,
+            moves,
+            preview,
+        } = plan;
+        let count = pairs.len();
+        let overlaps = pairs
+            .iter()
+            .filter(|(_, path)| {
+                moves
+                    .as_ref()
+                    .map_or_else(|| conflicts.contains(path), |m| m.contains(path))
+            })
+            .count();
+        let (verb, operation) = if let Some(conflicts) = moves {
+            ("Move", PendingOp::Move { pairs, conflicts })
+        } else {
+            ("Copy", PendingOp::Copy { pairs, conflicts })
+        };
+        let destination = destination.display();
+        let prompt = if overlaps == 0 {
+            Dialog::confirm(
+                verb,
+                format!("{verb} {count} item(s) to {destination}?{preview}"),
+            )
+        } else {
+            Dialog::conflict(
+                verb,
+                format!(
+                    "{overlaps} of {count} item(s) already exist in {destination}{preview}\n\n(O)verwrite  (R)ename  Esc: Cancel"
+                ),
+            )
+        };
+        self.dialog = Some(prompt.with_operation(operation));
     }
 
     fn prepare_operation(&mut self, action: Action) -> bool {
@@ -474,97 +530,10 @@ impl App {
                             .with_operation(op),
                         );
                     }
-                } else {
-                    // Both local
-                    let sources = self.get_operation_sources();
-                    if sources.is_empty() {
-                        return true;
-                    }
-                    let dest = self.dual_pane.inactive_dir();
-                    let pairs = ops::build_pairs(&sources, &dest);
-                    let conflicts = ops::copy_conflicts(&pairs);
-                    let conflict_count =
-                        pairs.iter().filter(|(_, t)| conflicts.contains(t)).count();
-                    let count = pairs.len();
-                    let op = PendingOp::Copy { pairs, conflicts };
-                    if conflict_count == 0 {
-                        self.dialog = Some(
-                            Dialog::confirm(
-                                "Copy",
-                                format!("Copy {} item(s) to {}?", count, dest.display()),
-                            )
-                            .with_operation(op),
-                        );
-                    } else {
-                        self.dialog = Some(
-                            Dialog::conflict(
-                                "Copy",
-                                format!(
-                                    "{} of {} item(s) already exist in {}\n\n\
-                                 (O)verwrite  (R)ename  Esc: Cancel",
-                                    conflict_count,
-                                    count,
-                                    dest.display()
-                                ),
-                            )
-                            .with_operation(op),
-                        );
-                    }
                 }
                 true
             }
-            Action::MoveSelected => {
-                let active_is_remote = self.dual_pane.active_remote().is_some();
-                let inactive_is_remote = self.dual_pane.inactive_remote().is_some();
-
-                if active_is_remote || inactive_is_remote {
-                    // For remote panes, treat Move as Copy (moving across hosts is complex)
-                    self.prepare_operation(Action::CopySelected);
-                } else {
-                    let sources = self.get_operation_sources();
-                    if sources.is_empty() {
-                        return true;
-                    }
-                    let dest = self.dual_pane.inactive_dir();
-                    let pairs = ops::build_pairs(&sources, &dest);
-                    let conflicts = match ops::MoveConflicts::inspect(&pairs) {
-                        Ok(c) => c,
-                        Err(e) => {
-                            self.dialog =
-                                Some(Dialog::error(format!("Move preflight failed: {e}")));
-                            return true;
-                        }
-                    };
-                    let count = pairs.len();
-                    let conflict_count =
-                        pairs.iter().filter(|(_, p)| conflicts.contains(p)).count();
-                    let op = PendingOp::Move { pairs, conflicts };
-                    if conflict_count == 0 {
-                        self.dialog = Some(
-                            Dialog::confirm(
-                                "Move",
-                                format!("Move {} item(s) to {}?", count, dest.display()),
-                            )
-                            .with_operation(op),
-                        );
-                    } else {
-                        self.dialog = Some(
-                            Dialog::conflict(
-                                "Move",
-                                format!(
-                                    "{} of {} item(s) already exist in {}\n\n\
-                                 (O)verwrite  (R)ename  Esc: Cancel",
-                                    conflict_count,
-                                    count,
-                                    dest.display()
-                                ),
-                            )
-                            .with_operation(op),
-                        );
-                    }
-                }
-                true
-            }
+            Action::MoveSelected => self.prepare_operation(Action::CopySelected),
             Action::DeleteSelected => {
                 if let Some(remote) = self.dual_pane.active_remote() {
                     let selected = remote.selected_remote_entries();

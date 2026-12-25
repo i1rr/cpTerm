@@ -366,6 +366,22 @@ mod tests {
         assert!(app.drives_panel.is_none() && app.dialog.is_none());
     }
 
+    #[tokio::test]
+    async fn cancelled_preflight_never_revives_the_overwrite_question() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("file"), "keep").unwrap();
+        let mut app = make_app();
+        app.dual_pane = DualPane::new(dir.path().into(), dir.path().into(), PaneSide::Left);
+        app.dual_pane.scans = Some(crate::fs::scan::Scans::new(app.action_tx.clone()));
+        app.dispatch(Action::MoveDown);
+        app.dispatch(Action::MoveSelected);
+        let late = app.action_rx.recv().await.unwrap();
+        app.dispatch(Action::DismissDialog);
+        app.dispatch(late);
+        assert!(app.dialog.is_none());
+        assert_eq!(std::fs::read(dir.path().join("file")).unwrap(), b"keep");
+    }
+
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
     }

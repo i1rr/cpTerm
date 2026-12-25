@@ -19,7 +19,7 @@ pub(super) struct MoveCleanup {
     entries: Vec<(PathBuf, Stamp)>,
 }
 
-#[derive(PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Stamp {
     device: u64,
     inode: u64,
@@ -27,7 +27,7 @@ struct Stamp {
 }
 
 /// The overwrite choice covers only the entries shown during preflight.
-#[derive(Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct MoveConflicts(std::collections::HashMap<PathBuf, Stamp>);
 
 fn destination_stamp(path: &Path) -> io::Result<Stamp> {

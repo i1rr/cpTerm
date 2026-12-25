@@ -60,6 +60,15 @@ impl App {
     fn route(&mut self, action: Action) {
         // Task stream actions are processed regardless of any modal state so that
         // background output keeps flowing while theme editor or dialogs are open.
+        if let Action::TransferReady(id, result) = action {
+            if self.accept_inspection(id) {
+                match result {
+                    Ok(plan) => self.show_transfer(*plan),
+                    Err(e) => self.notify(Dialog::error(e)),
+                }
+            }
+            return;
+        }
         if let Action::DrivesReady(id, result) = action {
             if self.accept_inspection(id) {
                 match result {
