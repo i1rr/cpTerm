@@ -50,6 +50,7 @@ pub enum Action {
     /// Close the active editor pane without saving.
     DiscardAndCloseEditor,
     /// Save the active editor pane's content to disk.
+    RecoverEditor,
     SaveEditor,
     /// Forward a raw key event to the active editor pane.
     EditorKeyInput(crossterm::event::KeyEvent),

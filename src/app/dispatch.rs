@@ -362,6 +362,17 @@ impl App {
                     self.dual_pane.close_editor_in_active();
                 }
             }
+            Action::RecoverEditor => {
+                if let Some(editor) = self.dual_pane.active_editor() {
+                    self.notify(match editor.recovery_copy() {
+                        Ok(path) => Dialog::info(format!(
+                            "Recovery copy saved at {}. The original buffer remains open.",
+                            path.display()
+                        )),
+                        Err(e) => Dialog::error(format!("Could not write recovery copy: {e}")),
+                    });
+                }
+            }
             Action::SaveEditor => {
                 let result = self
                     .dual_pane

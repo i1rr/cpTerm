@@ -25,6 +25,11 @@ pub struct EditorPane {
     pub origin_dir: PathBuf,
 }
 
+fn write_buffer(writer: &mut impl Write, bytes: &[u8]) -> std::io::Result<()> {
+    writer.write_all(bytes)?;
+    writer.flush()
+}
+
 impl EditorPane {
     pub fn open(path: PathBuf, origin_dir: PathBuf, read_only: bool) -> Result<Self, String> {
         const LIMIT: u64 = 8 * 1024 * 1024;
@@ -75,31 +80,60 @@ impl EditorPane {
         })
     }
 
+    fn buffer_text(&self) -> String {
+        let lines = self.textarea.lines();
+        let mut old = self
+            .original
+            .split_inclusive('\n')
+            .filter(|s| s.ends_with('\n'));
+        let complete = &lines[..lines.len().saturating_sub(1)];
+        let suffix = complete
+            .iter()
+            .rev()
+            .zip(old.clone().rev())
+            .take_while(|(now, was)| now.as_str() == was.trim_end_matches(['\r', '\n']))
+            .count();
+        let mut tail = old.clone().skip(old.clone().count() - suffix);
+        let mut output = String::with_capacity(self.original.len());
+        let mut ending = "\n";
+        for (i, line) in complete.iter().enumerate() {
+            let original = if i >= complete.len() - suffix {
+                tail.next()
+            } else {
+                old.next()
+            };
+            if let Some(prev) = original {
+                ending = if prev.ends_with("\r\n") { "\r\n" } else { "\n" };
+            }
+            output.push_str(line);
+            output.push_str(ending);
+        }
+        output.push_str(lines.last().map_or("", String::as_str));
+        output
+    }
+
+    pub fn recovery_copy(&self) -> Result<PathBuf, String> {
+        let dir = self
+            .path
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."));
+        let mut file = tempfile::Builder::new()
+            .prefix("cpt-recovery-")
+            .suffix(".txt")
+            .tempfile_in(dir)
+            .map_err(|e| e.to_string())?;
+        write_buffer(&mut file, self.buffer_text().as_bytes())
+            .and_then(|()| file.as_file().sync_all())
+            .map_err(|e| e.to_string())?;
+        file.keep().map(|(_, path)| path).map_err(|e| e.to_string())
+    }
+
     /// Write the textarea contents back to the file.
     pub fn save(&mut self) -> Result<(), String> {
         if self.read_only {
             return Err("File is read-only".to_string());
         }
-        let mut old_lines = self.original.split_inclusive('\n');
-        let mut ending = self
-            .original
-            .split_inclusive('\n')
-            .next()
-            .map_or("\n", |s| if s.ends_with("\r\n") { "\r\n" } else { "\n" });
-        let mut content = String::new();
-        for (index, line) in self.textarea.lines().iter().enumerate() {
-            if index > 0 {
-                if let Some(previous) = old_lines.next() {
-                    if previous.ends_with("\r\n") {
-                        ending = "\r\n";
-                    } else if previous.ends_with('\n') {
-                        ending = "\n";
-                    }
-                }
-                content.push_str(ending);
-            }
-            content.push_str(line);
-        }
+        let content = self.buffer_text();
         if content != self.original {
             // Compare and update the same open file. Preserve permissions, hard links
             // and other metadata, and never recreate a file deleted by someone else.
@@ -114,12 +148,12 @@ impl EditorPane {
                 .read_to_end(&mut current)
                 .map_err(|e| e.to_string())?;
             if current != self.original.as_bytes() {
-                return Err("File changed on disk; reopen it before saving".into());
+                return Err("File changed on disk. Ctrl+R saves a recovery copy.".into());
             }
             file.rewind()
-                .and_then(|()| file.write_all(content.as_bytes()))
+                .and_then(|()| write_buffer(&mut file, content.as_bytes()))
                 .and_then(|()| file.set_len(content.len() as u64))
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| format!("Save interrupted: {e}. Ctrl+R saves a recovery copy."))?;
             self.original = content;
         }
         self.modified = false;
@@ -176,6 +210,7 @@ impl EditorPane {
                 self.search = Some(String::new());
                 return None;
             }
+            (KeyModifiers::CONTROL, KeyCode::Char('r')) => return Some(Action::RecoverEditor),
             // Ctrl+S - save
             (KeyModifiers::CONTROL, KeyCode::Char('s')) => {
                 return Some(Action::SaveEditor);
@@ -322,6 +357,26 @@ mod tests {
         }
         assert!(e.handle_key(key(KeyCode::Esc)).is_none());
         assert!(!e.modified && e.search.is_none());
+    }
+
+    #[test]
+    fn interrupted_save_can_recover_the_buffer_without_overwriting_any_file() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("original");
+        std::fs::write(&path, b"first\r\nlast\n").unwrap();
+        let mut e = EditorPane::open(path.clone(), d.path().into(), false).unwrap();
+        e.textarea.insert_str("start\n");
+        e.modified = true;
+        let mut partial = [0u8; 4];
+        assert!(write_buffer(&mut partial.as_mut_slice(), e.buffer_text().as_bytes()).is_err());
+        std::fs::write(&path, partial).unwrap();
+        assert!(e.save().is_err());
+        let first = e.recovery_copy().unwrap();
+        let second = e.recovery_copy().unwrap();
+        assert_ne!(first, second);
+        assert!(e.modified);
+        assert_eq!(std::fs::read(&path).unwrap(), partial);
+        assert_eq!(std::fs::read(&first).unwrap(), b"start\r\nfirst\r\nlast\n");
     }
 
     #[test]
