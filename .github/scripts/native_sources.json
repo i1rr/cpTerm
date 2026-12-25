@@ -10,8 +10,11 @@
   },
   {
     "crate": "openssl-sys",
-    "crate_version": "0.9.118",
-    "crate_checksum": "19c413d6ec9ebaf5e1c829d355cb3e9f783778d700f135be0921d52fce3c60ae",
+    "binding_repository": "https://github.com/rust-openssl/rust-openssl",
+    "binding_commit": "bf869697a7b704856c3c4b15dd6c1bafbac77fd4",
+    "binding_license": "MIT",
+    "crate_version": "0.9.119",
+    "crate_checksum": "22848cd05d6e4ca75458b03a9723dfec6c9d8827032e53a0d1dc32f2a6e06608",
     "name": "LibreSSL",
     "version": "4.4.1",
     "repository": "https://github.com/libressl/portable",
