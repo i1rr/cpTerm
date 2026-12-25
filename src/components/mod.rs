@@ -10,3 +10,4 @@ pub(crate) mod selection;
 pub mod status_bar;
 pub mod task_window;
 pub mod theme_editor;
+mod viewport;

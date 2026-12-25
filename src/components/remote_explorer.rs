@@ -255,18 +255,10 @@ impl RemoteExplorer {
             Style::default().fg(theme.border_unfocused)
         };
 
-        let title_str = format!("{}{}", self.host_label, self.current_path);
-        let max_title = (area.width as usize).saturating_sub(4);
-        let title = if max_title < 3 {
-            String::new()
-        } else if title_str.len() > max_title {
-            let keep = max_title.saturating_sub(2);
-            let start = title_str.len().saturating_sub(keep);
-            format!("..{}", &title_str[title_str.ceil_char_boundary(start)..])
-        } else {
-            title_str
-        };
-
+        let title = super::viewport::title(
+            &format!("{}{}", self.host_label, self.current_path),
+            area.width,
+        );
         let block = Block::default()
             .borders(Borders::ALL)
             .border_style(border_style)
@@ -284,37 +276,39 @@ impl RemoteExplorer {
             return;
         }
 
-        let mut rows = Vec::new();
-        let inner_height = area.height.saturating_sub(2) as usize;
-
-        // ".." row
-        let dotdot_style = if self.cursor == 0 && focused {
-            Style::default().add_modifier(Modifier::REVERSED)
-        } else {
-            Style::default()
-        };
-        rows.push(
-            Row::new(vec!["..".to_string(), String::new(), String::new()]).style(dotdot_style),
+        let visible = super::viewport::rows(
+            self.cursor,
+            &mut self.scroll_offset,
+            self.filtered.len() + 1,
+            area.height,
         );
-
-        // Entry rows
-        for (display_idx, &entry_idx) in self.filtered.iter().enumerate() {
+        let mut rows = Vec::with_capacity(visible.len());
+        for cursor_pos in visible {
+            if cursor_pos == 0 {
+                let style = if self.cursor == 0 && focused {
+                    Style::default().add_modifier(Modifier::REVERSED)
+                } else {
+                    Style::default()
+                };
+                rows.push(Row::new(["..", "", ""]).style(style));
+                continue;
+            }
+            let entry_idx = self.filtered[cursor_pos - 1];
             let entry = &self.entries[entry_idx];
-            let cursor_pos = display_idx + 1;
-
             let is_cursor = cursor_pos == self.cursor && focused;
             let is_selected = self.selected.contains(&entry_idx);
 
+            use ratatui::widgets::Cell;
             let name = if entry.is_dir {
-                format!("{}/", entry.name)
+                Cell::from(format!("{}/", entry.name))
             } else {
-                entry.name.clone()
+                Cell::from(entry.name.as_str())
             };
 
             let size = if entry.is_dir {
-                "<DIR>".to_string()
+                Cell::from("<DIR>")
             } else {
-                format_size(entry.size)
+                Cell::from(format_size(entry.size))
             };
 
             let date = entry.modified.as_ref().map(format_date).unwrap_or_default();
@@ -333,15 +327,7 @@ impl RemoteExplorer {
                 style = style.add_modifier(Modifier::REVERSED);
             }
 
-            rows.push(Row::new(vec![name, size, date]).style(style));
-        }
-
-        // Adjust scroll
-        if self.cursor < self.scroll_offset {
-            self.scroll_offset = self.cursor;
-        }
-        if self.cursor >= self.scroll_offset + inner_height {
-            self.scroll_offset = self.cursor - inner_height + 1;
+            rows.push(Row::new([name, size, Cell::from(date)]).style(style));
         }
 
         let widths = [
@@ -354,14 +340,13 @@ impl RemoteExplorer {
             .style(Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED));
 
         let mut table_state = TableState::default();
-        table_state.select(Some(self.cursor));
+        table_state.select(Some(self.cursor.saturating_sub(self.scroll_offset)));
 
         let table = Table::new(rows, widths)
             .header(header)
             .block(block)
             .row_highlight_style(Style::default());
 
-        *table_state.offset_mut() = self.scroll_offset;
         frame.render_stateful_widget(table, area, &mut table_state);
     }
 }
