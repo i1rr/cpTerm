@@ -229,6 +229,7 @@ impl App {
             (KeyModifiers::CONTROL, KeyCode::Char('t')) => Action::OpenThemeEditor,
             (KeyModifiers::CONTROL, KeyCode::Char('r')) => Action::Refresh,
             (KeyModifiers::CONTROL, KeyCode::Char('q')) => Action::Quit,
+            (KeyModifiers::NONE, KeyCode::Esc) if self.connection.is_some() => Action::InputCancel,
             (KeyModifiers::NONE, KeyCode::Esc) => Action::FilterCancel,
             (KeyModifiers::SHIFT, KeyCode::Enter) => Action::OpenFile,
             (KeyModifiers::CONTROL, KeyCode::Enter) => Action::OpenContextMenu,

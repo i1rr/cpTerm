@@ -146,6 +146,11 @@ pub enum Action {
     SshConnectNextField,
     SshConnectPrevField,
     SshConnectConfirm,
+    SshReply {
+        id: u64,
+        side: PaneSide,
+        result: Box<Action>,
+    },
     SshConnected {
         side: PaneSide,
         session: Arc<tokio::sync::Mutex<crate::ssh::session::SshSession>>,

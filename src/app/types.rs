@@ -8,6 +8,7 @@ pub struct SshConnectState {
     pub fields: Vec<String>, // [host, port, user, path, password]
     pub active_field: usize,
     pub connecting: bool,
+    pub(super) side: Option<crate::config::PaneSide>,
 }
 
 impl Default for SshConnectState {
@@ -24,6 +25,7 @@ impl Default for SshConnectState {
             ],
             active_field: 0,
             connecting: false,
+            side: None,
         }
     }
 }

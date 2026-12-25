@@ -76,6 +76,39 @@ impl App {
             return;
         }
 
+        if let Action::SshReply { id, side, result } = action {
+            if self
+                .connection
+                .as_ref()
+                .is_none_or(|(current, _)| *current != id)
+            {
+                return;
+            }
+            self.cancel_connection();
+            if matches!(
+                *result,
+                Action::SshPasswordRequired { .. } | Action::SshSessionExpired { .. }
+            ) {
+                if !matches!(
+                    self.input_mode,
+                    InputMode::Normal | InputMode::SshConnect(_)
+                ) || self.dual_pane.active != side
+                {
+                    self.notify(Dialog::info(
+                        "SSH needs authentication. Reconnect from the originating pane."
+                            .to_string(),
+                    ));
+                    return;
+                }
+                self.dispatch_ssh(*result);
+                if let InputMode::SshConnect(state) = &mut self.input_mode {
+                    state.side = Some(side);
+                }
+            } else {
+                self.dispatch_ssh(*result);
+            }
+            return;
+        }
         if matches!(
             &action,
             Action::RemoteOpFinished { .. }
@@ -492,6 +525,12 @@ impl App {
                 }
             }
             Action::InputCancel => {
+                if matches!(
+                    self.input_mode,
+                    InputMode::Normal | InputMode::SshConnect(_)
+                ) {
+                    self.cancel_connection();
+                }
                 self.input_mode = InputMode::Normal;
             }
             Action::TaskMinimize => {

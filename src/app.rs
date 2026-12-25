@@ -64,6 +64,7 @@ pub struct App {
     /// Snapshot of files before archive extraction, for diffing after.
     pre_extract_snapshot: Option<(PathBuf, std::collections::HashSet<PathBuf>)>,
     /// Host currently being connected to (shown in status bar while async SSH connects).
+    connection: Option<(u64, tokio_util::sync::CancellationToken)>,
     pub connecting_to: Option<String>,
     /// Live SSH sessions that have been backgrounded (user navigated back to local).
     /// Key: "user@host"
@@ -111,6 +112,7 @@ impl App {
             notices: Default::default(),
             file_operations: BTreeMap::new(),
             pre_extract_snapshot: None,
+            connection: None,
             connecting_to: None,
             ssh_sessions: HashMap::new(),
             pending_view_file: None,
@@ -234,6 +236,7 @@ mod tests {
             notices: Default::default(),
             file_operations: BTreeMap::new(),
             pre_extract_snapshot: None,
+            connection: None,
             connecting_to: None,
             ssh_sessions: HashMap::new(),
             pending_view_file: None,

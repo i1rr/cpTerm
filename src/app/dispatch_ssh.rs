@@ -67,7 +67,52 @@ pub(super) fn dirs_next_home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+struct ConnectionReply {
+    id: u64,
+    side: PaneSide,
+    tx: tokio::sync::mpsc::UnboundedSender<Action>,
+}
+
+impl ConnectionReply {
+    fn send(self, result: Action) -> Result<(), ()> {
+        self.tx
+            .send(Action::SshReply {
+                id: self.id,
+                side: self.side,
+                result: Box::new(result),
+            })
+            .map_err(|_| ())
+    }
+}
+
 impl App {
+    pub(super) fn cancel_connection(&mut self) {
+        if let Some((_, cancel)) = self.connection.take() {
+            cancel.cancel();
+        }
+        self.connecting_to = None;
+    }
+
+    fn begin_connection(
+        &mut self,
+        side: PaneSide,
+    ) -> (ConnectionReply, tokio_util::sync::CancellationToken) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        self.cancel_connection();
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let cancel = tokio_util::sync::CancellationToken::new();
+        self.connection = Some((id, cancel.clone()));
+        (
+            ConnectionReply {
+                id,
+                side,
+                tx: self.action_tx.clone(),
+            },
+            cancel,
+        )
+    }
+
     fn remote_for_session(
         &mut self,
         session: &Arc<tokio::sync::Mutex<crate::ssh::SshSession>>,
@@ -125,10 +170,11 @@ impl App {
         if let Some((user, host, path)) = parse_ssh_command(cmd) {
             self.input_mode = InputMode::Normal;
             log::debug!("ssh: connecting to {}@{}{}", user, host, path);
-            self.connecting_to = Some(format!("{}@{}", user, host));
-            let tx = self.action_tx.clone();
+
             let side = self.dual_pane.active;
-            tokio::spawn(async move {
+            let (tx, cancel) = self.begin_connection(side);
+            self.connecting_to = Some(format!("{}@{}", user, host));
+            tokio::spawn(cancel.run_until_cancelled_owned(async move {
                 match crate::ssh::session::SshSession::connect(&host, 22, &user, None).await {
                     Ok(session) => {
                         let session = std::sync::Arc::new(tokio::sync::Mutex::new(session));
@@ -163,7 +209,7 @@ impl App {
                         }
                     }
                 }
-            });
+            }));
             return;
         }
 
@@ -261,6 +307,7 @@ impl App {
                 true
             }
             Action::SshConnect => {
+                self.cancel_connection();
                 if self.dual_pane.active_remote().is_some() {
                     // Remote pane is active - background the session, return to local
                     self.dispatch_ssh(Action::SshBackground);
@@ -287,10 +334,11 @@ impl App {
                             let host = last.host.clone();
                             let user = last.user.clone();
                             let port = last.port;
-                            let tx = self.action_tx.clone();
+
                             let side = self.dual_pane.active;
                             let key_clone = key.clone();
-                            tokio::spawn(async move {
+                            let (tx, cancel) = self.begin_connection(side);
+                            tokio::spawn(cancel.run_until_cancelled_owned(async move {
                                 let result = {
                                     let sess = session.lock().await;
                                     sess.list_dir(&path).await
@@ -312,7 +360,7 @@ impl App {
                                             tx.send(Action::SshSessionExpired { key: key_clone });
                                     }
                                 }
-                            });
+                            }));
                             self.connecting_to = Some(format!("{}@{}", last.user, last.host));
                             return true;
                         }
@@ -390,15 +438,20 @@ impl App {
                     };
                     let user = state.user().to_string();
                     let path = state.path().to_string();
-                    let password = state.password().map(|s| s.to_string());
-                    let tx = self.action_tx.clone();
-                    let side = self.dual_pane.active;
-                    tokio::spawn(async move {
+                    let password = state
+                        .password()
+                        .map(|s| zeroize::Zeroizing::new(s.to_string()));
+                    use zeroize::Zeroize;
+                    state.fields[4].zeroize();
+
+                    let side = state.side.unwrap_or(self.dual_pane.active);
+                    let (tx, cancel) = self.begin_connection(side);
+                    tokio::spawn(cancel.run_until_cancelled_owned(async move {
                         match crate::ssh::SshSession::connect(
                             &host,
                             port,
                             &user,
-                            password.as_deref(),
+                            password.as_ref().map(|s| s.as_str()),
                         )
                         .await
                         {
@@ -428,7 +481,7 @@ impl App {
                                 let _ = tx.send(Action::SshConnectionFailed(e));
                             }
                         }
-                    });
+                    }));
                 }
                 true
             }
@@ -441,7 +494,9 @@ impl App {
                 initial_path,
                 entries,
             } => {
-                self.input_mode = InputMode::Normal;
+                if matches!(self.input_mode, InputMode::SshConnect(_)) {
+                    self.input_mode = InputMode::Normal;
+                }
                 self.connecting_to = None;
                 log::debug!("ssh: connected to {}@{}", user, host);
                 // Persist last successful connection for pre-filling next time
@@ -598,5 +653,39 @@ impl App {
             }
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod connection_tests {
+    use super::*;
+    #[test]
+    fn cancelled_and_superseded_replies_do_not_touch_newer_attempts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = App::new(
+            tmp.path().into(),
+            tmp.path().into(),
+            PaneSide::Left,
+            "default".into(),
+        );
+        let (first, token) = app.begin_connection(PaneSide::Left);
+        first
+            .send(Action::SshConnectionFailed("stale".into()))
+            .unwrap();
+        app.dispatch(Action::InputCancel);
+        assert!(token.is_cancelled());
+        let (second, _) = app.begin_connection(PaneSide::Right);
+        app.connecting_to = Some("new".into());
+        let stale = app.action_rx.try_recv().unwrap();
+        app.dispatch(stale);
+        assert!(app.dialog.is_none());
+        assert_eq!(app.connecting_to.as_deref(), Some("new"));
+        second
+            .send(Action::SshConnectionFailed("current".into()))
+            .unwrap();
+        let current = app.action_rx.try_recv().unwrap();
+        app.dispatch(current);
+        assert!(app.dialog.is_some());
+        assert!(app.connection.is_none());
     }
 }
