@@ -205,3 +205,26 @@ Files are managed by [confy] and stored per platform:
 MIT
 
 [confy]: https://crates.io/crates/confy
+
+### Verifying downloads
+
+For builds produced by the current workflow, download the archive and SHA256SUMS from the same release.
+Check the archive hash, then use the GitHub CLI to verify provenance. Replace ARCHIVE with its filename.
+
+~~~sh
+gh attestation verify ARCHIVE --repo i1rr/cpTerm
+~~~
+
+The attestation covers the archive bytes. BUILD.json identifies the source revision and target.
+The included sbom.cdx.json lists target-specific Cargo dependencies, including build dependencies,
+and the reviewed native library revisions. System programs are outside this inventory.
+F3 uses PAGER or the platform default (less on Unix and more on Windows).
+SSH needs ssh-keygen. Some archive formats use system decoders such as bsdtar, bzip2 or xz.
+
+### Reviewing dependency changes
+
+Keep the three-day registry delay. Compare Cargo.lock and the per-target dependency trees.
+For each new package or owner change, record the upstream repository, publisher and license.
+Review build scripts, procedural macros and changes to native bindings before compiling.
+Update the native source inventory and third-party notices together. Run both advisory and
+registry checks, the archive corpus and the platform checks before releasing.

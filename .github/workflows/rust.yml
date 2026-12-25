@@ -55,6 +55,15 @@ jobs:
       - run: cargo +stable clippy --locked --all-targets --all-features -- -D warnings
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y zip unzip openssh-server libarchive-tools
+      - name: Record versions of external tools
+        shell: bash
+        run: |
+          ssh -V || true
+          for tool in bsdtar tar unzip bzip2 xz less; do
+            if command -v "$tool" >/dev/null; then
+              "$tool" --version 2>&1 | head -n 2 || true
+            fi
+          done
       - run: cargo +stable test --locked
       - if: runner.os == 'Linux'
         run: python3 .github/scripts/test-no-hardlinks.py
@@ -130,6 +139,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -139,6 +150,10 @@ jobs:
           pattern: release-*
           path: dist
           merge-multiple: true
+      - name: Attest the four tested release archives
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
       - name: Publish complete release with checksums and notes
         env:
           GH_TOKEN: ${{ github.token }}
