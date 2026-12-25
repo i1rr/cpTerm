@@ -25,6 +25,7 @@ pub struct RemoteExplorer {
     pub selected: HashSet<usize>,
     pub filter_text: Option<String>,
     pub loading: bool,
+    pub(crate) generation: std::cell::Cell<u64>,
     pub host_label: String,
 }
 
@@ -47,6 +48,7 @@ impl RemoteExplorer {
             selected: HashSet::new(),
             filter_text: None,
             loading: false,
+            generation: Default::default(),
             host_label,
         };
         explorer.apply_filter();

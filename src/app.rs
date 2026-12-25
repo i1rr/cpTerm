@@ -548,6 +548,26 @@ mod tests {
             vec![],
             "server:".into(),
         ));
+        let remote = app.dual_pane.inactive_remote().unwrap();
+        let identity = remote.session.clone();
+        remote.generation.set(5);
+        app.dispatch(Action::RemoteListingFailed(
+            identity.clone(),
+            4,
+            "late".into(),
+        ));
+        app.dispatch(Action::RemoteListing {
+            id: 3,
+            session: identity,
+            path: "/stale".into(),
+            refresh_only: false,
+            entries: vec![],
+        });
+        assert!(app.dialog.is_none());
+        assert_ne!(
+            app.dual_pane.inactive_remote().unwrap().current_path,
+            "/stale"
+        );
         app.dual_pane.active_explorer_mut().unwrap().cursor = 1;
         app.dispatch(Action::CopySelected);
         assert!(matches!(

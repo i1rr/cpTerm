@@ -187,12 +187,13 @@ pub enum Action {
     },
     RemoteNavigate(String),
     RemoteListing {
+        id: u64,
         session: Arc<tokio::sync::Mutex<crate::ssh::SshSession>>,
         path: String,
         refresh_only: bool,
         entries: Vec<crate::ssh::session::RemoteEntry>,
     },
-    RemoteListingFailed(Arc<tokio::sync::Mutex<crate::ssh::SshSession>>, String),
+    RemoteListingFailed(Arc<tokio::sync::Mutex<crate::ssh::SshSession>>, u64, String),
     RemoteViewFile,
     RemoteViewReady {
         session: Arc<tokio::sync::Mutex<crate::ssh::SshSession>>,

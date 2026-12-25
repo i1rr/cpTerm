@@ -126,17 +126,32 @@ impl App {
         path: String,
         refresh_only: bool,
     ) {
+        let Some(remote) = [&self.dual_pane.left, &self.dual_pane.right]
+            .into_iter()
+            .find_map(|pane| match pane {
+                PaneContent::Remote(r) if Arc::ptr_eq(&r.session, &session) => Some(r),
+                _ => None,
+            })
+        else {
+            return;
+        };
+        if refresh_only && remote.loading {
+            return;
+        }
+        let id = remote.generation.get().wrapping_add(1);
+        remote.generation.set(id);
         let tx = self.action_tx.clone();
         tokio::spawn(async move {
             let result = session.lock().await.list_dir(&path).await;
             let action = match result {
                 Ok(entries) => Action::RemoteListing {
+                    id,
                     session,
                     path,
                     entries,
                     refresh_only,
                 },
-                Err(e) => Action::RemoteListingFailed(session, e),
+                Err(e) => Action::RemoteListingFailed(session, id, e),
             };
             let _ = tx.send(action);
         });
@@ -557,29 +572,35 @@ impl App {
                 true
             }
             Action::RemoteNavigate(path) => {
-                if let Some(remote) = self.dual_pane.active_remote() {
-                    self.request_remote_listing(remote.session.clone(), path, false);
+                if let Some(remote) = self.dual_pane.active_remote_mut() {
+                    remote.loading = true;
+                    let session = remote.session.clone();
+                    self.request_remote_listing(session, path, false);
                 }
                 true
             }
             Action::RemoteListing {
                 session,
+                id,
                 path,
                 refresh_only,
                 entries,
             } => {
                 if let Some(remote) = self.remote_for_session(&session)
+                    && remote.generation.get() == id
                     && (!refresh_only || remote.current_path == path)
                 {
                     remote.update_listing(path, entries);
                 }
                 true
             }
-            Action::RemoteListingFailed(session, msg) => {
-                if let Some(remote) = self.remote_for_session(&session) {
+            Action::RemoteListingFailed(session, id, msg) => {
+                if let Some(remote) = self.remote_for_session(&session)
+                    && remote.generation.get() == id
+                {
                     remote.loading = false;
+                    self.notify(Dialog::error(format!("Remote listing failed: {msg}")));
                 }
-                self.notify(Dialog::error(format!("Remote listing failed: {}", msg)));
                 true
             }
             Action::RemoteViewFile => {
