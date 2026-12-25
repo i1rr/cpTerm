@@ -155,7 +155,7 @@ Copyright notice:
   jloup@gzip.org          madler@alumni.caltech.edu
 
 
-openssl-sys-0.9.118
+openssl-sys-0.9.119
 ===================
 
 Copyright (c) 2014 Alex Crichton

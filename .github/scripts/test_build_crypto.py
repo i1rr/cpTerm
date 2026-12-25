@@ -13,6 +13,12 @@ import build_crypto
 
 
 class NativeBuildTests(unittest.TestCase):
+    def test_distributed_notices_match_native_bindings(self):
+        sources = json.loads((build_crypto.ROOT / ".github/scripts/native_sources.json").read_text(encoding="utf-8"))
+        notices = (build_crypto.ROOT / "THIRD_PARTY_NOTICES.txt").read_text(encoding="utf-8").splitlines()
+        for source in sources:
+            self.assertIn(f"{source['crate']}-{source['crate_version']}", notices)
+
     def test_cargo_passthrough(self):
         for command in [["fmt", "--all", "--", "--check"],
                         ["clippy", "--locked", "--all-targets", "--all-features", "--", "-D", "warnings"]]:
