@@ -204,86 +204,90 @@ impl SshSession {
         let (auth_sender, auth_receiver) = tokio::sync::oneshot::channel();
         // All native handles, including their destructors, stay on this worker.
         // Dropping the session closes the socket and its request channel.
-        tokio::task::spawn_blocking(move || {
-            let mut key_sender = Some(key_sender);
-            let initialized = (|| {
-                let mut session = Session::new().map_err(|e| e.to_string())?;
-                session.set_timeout(30_000);
-                modern_algorithms(&session)?;
-                session.set_tcp_stream(stream.try_clone().map_err(|e| e.to_string())?);
-                session
-                    .handshake()
-                    .map_err(|e| format!("SSH handshake failed: {e}"))?;
-                let (key, kind) = session
-                    .host_key()
-                    .ok_or("SSH server supplied no host key")?;
-                let kind = match kind {
-                    ssh2::HostKeyType::Ed25519 => "ssh-ed25519",
-                    ssh2::HostKeyType::Ecdsa256 => "ecdsa-sha2-nistp256",
-                    ssh2::HostKeyType::Ecdsa384 => "ecdsa-sha2-nistp384",
-                    ssh2::HostKeyType::Ecdsa521 => "ecdsa-sha2-nistp521",
-                    ssh2::HostKeyType::Rsa => "ssh-rsa",
-                    _ => return Err("Unsupported SSH host key type".into()),
-                };
-                key_sender
-                    .take()
-                    .unwrap()
-                    .send(Ok((kind, key.to_vec())))
-                    .map_err(|_| "SSH connection cancelled")?;
-                // Authentication is gated by the async known-host check.
-                if !trust_receiver.blocking_recv().unwrap_or(false) {
-                    return Err("SSH host key was not trusted".into());
-                }
-                for path in std::env::home_dir().into_iter().flat_map(|home| {
-                    ["id_ed25519", "id_ecdsa"].map(|name| home.join(".ssh").join(name))
-                }) {
-                    // Read keys using Rust's native path support, including
-                    // Unicode Windows home paths; wipe the temporary buffer.
-                    if path.is_file()
-                        && let Ok(key) = std::fs::read_to_string(&path).map(Zeroizing::new)
-                        && session
-                            .userauth_pubkey_memory(&username, None, &key, None)
-                            .is_ok()
-                        && session.authenticated()
-                    {
-                        break;
-                    }
-                }
-                if !session.authenticated()
-                    && let Some(password) = password
-                {
+        std::thread::Builder::new()
+            .name("cpt-sftp".into())
+            .spawn(move || {
+                let mut key_sender = Some(key_sender);
+                let initialized = (|| {
+                    let mut session = Session::new().map_err(|e| e.to_string())?;
+                    session.set_timeout(30_000);
+                    modern_algorithms(&session)?;
+                    session.set_tcp_stream(stream.try_clone().map_err(|e| e.to_string())?);
                     session
-                        .userauth_password(&username, &password)
-                        .map_err(|_| "Authentication failed: password rejected".to_owned())?;
-                }
-                if !session.authenticated() {
-                    return Err(
-                        "Authentication failed: no valid key found and no password provided".into(),
-                    );
-                }
-                session
-                    .sftp()
-                    .map_err(|e| format!("Failed to create SFTP session: {e}"))
-            })();
-            match initialized {
-                Ok(sftp) => {
-                    if auth_sender.send(Ok(())).is_ok() {
-                        while let Some(operation) = requests.blocking_recv() {
-                            operation(&sftp);
+                        .handshake()
+                        .map_err(|e| format!("SSH handshake failed: {e}"))?;
+                    let (key, kind) = session
+                        .host_key()
+                        .ok_or("SSH server supplied no host key")?;
+                    let kind = match kind {
+                        ssh2::HostKeyType::Ed25519 => "ssh-ed25519",
+                        ssh2::HostKeyType::Ecdsa256 => "ecdsa-sha2-nistp256",
+                        ssh2::HostKeyType::Ecdsa384 => "ecdsa-sha2-nistp384",
+                        ssh2::HostKeyType::Ecdsa521 => "ecdsa-sha2-nistp521",
+                        ssh2::HostKeyType::Rsa => "ssh-rsa",
+                        _ => return Err("Unsupported SSH host key type".into()),
+                    };
+                    key_sender
+                        .take()
+                        .unwrap()
+                        .send(Ok((kind, key.to_vec())))
+                        .map_err(|_| "SSH connection cancelled")?;
+                    // Authentication is gated by the async known-host check.
+                    if !trust_receiver.blocking_recv().unwrap_or(false) {
+                        return Err("SSH host key was not trusted".into());
+                    }
+                    for path in std::env::home_dir().into_iter().flat_map(|home| {
+                        ["id_ed25519", "id_ecdsa"].map(|name| home.join(".ssh").join(name))
+                    }) {
+                        // Read keys using Rust's native path support, including
+                        // Unicode Windows home paths; wipe the temporary buffer.
+                        if path.is_file()
+                            && let Ok(key) = std::fs::read_to_string(&path).map(Zeroizing::new)
+                            && session
+                                .userauth_pubkey_memory(&username, None, &key, None)
+                                .is_ok()
+                            && session.authenticated()
+                        {
+                            break;
                         }
                     }
-                    let _ = stream.shutdown(Shutdown::Both);
-                    drop(sftp);
-                }
-                Err(error) => {
-                    let _ = stream.shutdown(Shutdown::Both);
-                    if let Some(sender) = key_sender {
-                        let _ = sender.send(Err(error.clone()));
+                    if !session.authenticated()
+                        && let Some(password) = password
+                    {
+                        session
+                            .userauth_password(&username, &password)
+                            .map_err(|_| "Authentication failed: password rejected".to_owned())?;
                     }
-                    let _ = auth_sender.send(Err(error));
+                    if !session.authenticated() {
+                        return Err(
+                            "Authentication failed: no valid key found and no password provided"
+                                .into(),
+                        );
+                    }
+                    session
+                        .sftp()
+                        .map_err(|e| format!("Failed to create SFTP session: {e}"))
+                })();
+                match initialized {
+                    Ok(sftp) => {
+                        if auth_sender.send(Ok(())).is_ok() {
+                            while let Some(operation) = requests.blocking_recv() {
+                                operation(&sftp);
+                            }
+                        }
+                        let _ = stream.shutdown(Shutdown::Both);
+                        drop(sftp);
+                    }
+                    Err(error) => {
+                        let _ = stream.shutdown(Shutdown::Both);
+                        if let Some(sender) = key_sender {
+                            let _ = sender.send(Err(error.clone()));
+                        }
+                        let _ = auth_sender.send(Err(error));
+                    }
                 }
-            }
-        });
+            })
+            .map_err(|e| format!("Could not start SFTP worker: {e}"))?;
         let (kind, key) = key_receiver
             .await
             .map_err(|_| "SSH worker stopped during handshake")??;
@@ -480,6 +484,7 @@ fn staged_upload(
     sftp: &Sftp,
     dest: &str,
     mut input: tokio::sync::mpsc::Receiver<UploadMessage>,
+    recycle: tokio::sync::mpsc::Sender<Vec<u8>>,
     cancelled: &AtomicBool,
 ) -> Result<(), String> {
     match sftp.lstat(Path::new(dest)) {
@@ -511,9 +516,11 @@ fn staged_upload(
                 return Err("Upload cancelled".to_owned());
             }
             match input.blocking_recv() {
-                Some(UploadMessage::Data(bytes)) => file
-                    .write_all(&bytes)
-                    .map_err(|e| format!("SFTP write failed: {e}"))?,
+                Some(UploadMessage::Data(bytes)) => {
+                    file.write_all(&bytes)
+                        .map_err(|e| format!("SFTP write failed: {e}"))?;
+                    let _ = recycle.try_send(bytes);
+                }
                 Some(UploadMessage::Finish) => break,
                 None => return Err("Upload input interrupted before EOF".into()),
             }
@@ -552,14 +559,16 @@ pub async fn upload_from(
     use tokio::io::AsyncReadExt;
     let dest = dest.to_owned();
     let (sender, receiver) = tokio::sync::mpsc::channel(4);
+    let (recycle, mut free) = tokio::sync::mpsc::channel(6);
     let cancelled = Arc::new(AtomicBool::new(false));
     let _cancel = CancelUpload(cancelled.clone());
-    let worker = session.run(move |sftp| staged_upload(sftp, &dest, receiver, &cancelled));
+    let worker = session.run(move |sftp| staged_upload(sftp, &dest, receiver, recycle, &cancelled));
     tokio::pin!(worker);
     let feed = async move {
         let result = async {
-            let mut bytes = vec![0; 64 * 1024];
             loop {
+                let mut bytes = free.try_recv().unwrap_or_default();
+                bytes.resize(64 * 1024, 0);
                 let size = source
                     .read(&mut bytes)
                     .await
@@ -567,8 +576,9 @@ pub async fn upload_from(
                 if size == 0 {
                     break;
                 }
+                bytes.truncate(size);
                 sender
-                    .send(UploadMessage::Data(bytes[..size].to_vec()))
+                    .send(UploadMessage::Data(bytes))
                     .await
                     .map_err(|_| "Upload worker stopped")?;
             }

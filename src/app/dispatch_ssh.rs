@@ -405,6 +405,10 @@ impl App {
                         session: remote.session.clone(),
                         last_path: remote.current_path.clone(),
                     };
+                    if self.ssh_sessions.len() >= 4 && !self.ssh_sessions.contains_key(&key) {
+                        self.notify(Dialog::info("Four background sessions are open. Disconnect one before backgrounding another."));
+                        return true;
+                    }
                     self.ssh_sessions.insert(key, entry);
                 }
                 let Some(remote) = self.dual_pane.active_remote() else {
